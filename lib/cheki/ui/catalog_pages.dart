@@ -30,6 +30,45 @@ class CatalogManagementPage extends StatelessWidget {
   // Internal navigation boundary; legacy data and recovery are unaffected.
   final bool showLegacy;
   final BiFileAccess? reportAccess;
+  Widget _compactCard({
+    required String title,
+    String? subtitle,
+    required VoidCallback onTap,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: ChekiCard(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      child: ListTile(
+        dense: true,
+        visualDensity: const VisualDensity(horizontal: 0, vertical: -3),
+        minVerticalPadding: 2,
+        contentPadding: EdgeInsets.zero,
+        title: Text(
+          title,
+          style: const TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w600,
+            color: ChekiColors.ink,
+          ),
+        ),
+        subtitle: subtitle == null
+            ? null
+            : Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12, color: ChekiColors.muted),
+              ),
+        trailing: const Icon(
+          Icons.chevron_right,
+          size: 20,
+          color: ChekiColors.muted,
+        ),
+        onTap: onTap,
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) => Theme(
     data: chekiTheme(),
@@ -38,181 +77,150 @@ class CatalogManagementPage extends StatelessWidget {
       body: SafeArea(
         top: false,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           children: [
             if (showLegacy)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: ChekiCard(
-                  child: ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('旧版项目'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.push<void>(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => const HomePage(title: '旧版项目'),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: ChekiCard(
-                child: ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Cheki记录'),
-                  subtitle: const Text('查看和修改记录'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.push<void>(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => RecordListPage(
-                        store: RecordStore(store.database, clock: store.clock),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            ChekiCard(
-              child: ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('券种管理'),
-                trailing: const Icon(Icons.chevron_right),
+              _compactCard(
+                title: '旧版项目',
                 onTap: () => Navigator.push<void>(
                   context,
                   MaterialPageRoute(
-                    builder: (_) => TicketLibraryPage(
-                      store: TicketStore(store.database, clock: store.clock),
-                      definitionsOnly: true,
-                    ),
+                    builder: (_) => const HomePage(title: '旧版项目'),
+                  ),
+                ),
+              ),
+            _compactCard(
+              title: 'Cheki记录',
+              subtitle: '查看和修改记录',
+              onTap: () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => RecordListPage(
+                    store: RecordStore(store.database, clock: store.clock),
                   ),
                 ),
               ),
             ),
-            const SizedBox(height: 12),
+            _compactCard(
+              title: '券种管理',
+              subtitle: '个人券、团体券与默认属性',
+              onTap: () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => TicketLibraryPage(
+                    store: TicketStore(store.database, clock: store.clock),
+                    definitionsOnly: true,
+                  ),
+                ),
+              ),
+            ),
             for (final kind in IdentityKind.values.reversed)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: ChekiCard(
-                  child: ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(kind == IdentityKind.member ? '成员' : '同人关联'),
-                    subtitle: Text(
-                      kind == IdentityKind.member
-                          ? '团体、名称、颜色与转团历史'
-                          : '手动关联同一人的不同成员身份',
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.push<void>(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => IdentityListPage(
-                          kind: kind,
-                          store: IdentityStore(
-                            store.database,
-                            clock: store.clock,
-                          ),
-                        ),
+              _compactCard(
+                title: kind == IdentityKind.member ? '成员' : '同人关联',
+                subtitle: kind == IdentityKind.member
+                    ? '团体、名称、颜色与转团历史'
+                    : '手动关联同一人的不同成员身份',
+                onTap: () => Navigator.push<void>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => IdentityListPage(
+                      kind: kind,
+                      store: IdentityStore(
+                        store.database,
+                        clock: store.clock,
                       ),
                     ),
                   ),
                 ),
               ),
             for (final kind in CatalogKind.values)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: ChekiCard(
-                  child: ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(kind.label),
-                    subtitle: Text(
-                      kind == CatalogKind.group ? '新增、修改和停用' : '三寸、五寸及自定义尺寸',
+              _compactCard(
+                title: kind.label,
+                subtitle:
+                    kind == CatalogKind.group ? '新增、修改和停用' : '三寸、五寸及自定义尺寸',
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => Theme(
+                      data: chekiTheme(),
+                      child: CatalogListPage(kind: kind, store: store),
                     ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => Theme(
-                          data: chekiTheme(),
-                          child: CatalogListPage(kind: kind, store: store),
-                        ),
+                  ),
+                ),
+              ),
+            if (showLegacy)
+              _compactCard(
+                title: '旧档案映射',
+                subtitle: '只读原文、明确映射和迁移预览',
+                onTap: () => Navigator.push<void>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const LegacyMappingPage(),
+                  ),
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: ChekiCard(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                child: ExpansionTile(
+                  key: const ValueKey('management-reports'),
+                  visualDensity: const VisualDensity(horizontal: 0, vertical: -3),
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: EdgeInsets.zero,
+                  shape: const Border(),
+                  collapsedShape: const Border(),
+                  title: const Text(
+                    '报表与导出',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: ChekiColors.ink,
+                    ),
+                  ),
+                  children: [
+                    ListTile(
+                      dense: true,
+                      visualDensity: const VisualDensity(
+                        horizontal: 0,
+                        vertical: -3,
                       ),
-                    ),
-                  ),
-                ),
-              ),
-            if (showLegacy) ...[
-              ChekiCard(
-                child: ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('旧档案映射'),
-                  subtitle: const Text('只读原文、明确映射和迁移预览'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.push<void>(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => const LegacyMappingPage(),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-            ],
-            ChekiCard(
-              child: ExpansionTile(
-                key: const ValueKey('management-reports'),
-                tilePadding: EdgeInsets.zero,
-                title: const Text('报表与导出'),
-                children: [
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('购券、库存与CSV'),
-                    subtitle: const Text('期间流水、统计及花费导出'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.push<void>(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => BiPage(
-                          store: BiStore(store.database, clock: store.clock),
-                          records: RecordStore(
-                            store.database,
-                            clock: store.clock,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('购券、库存与CSV'),
+                      subtitle: const Text('期间流水、统计及花费导出'),
+                      trailing: const Icon(Icons.chevron_right, size: 20),
+                      onTap: () => Navigator.push<void>(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => BiPage(
+                            store: BiStore(store.database, clock: store.clock),
+                            records: RecordStore(
+                              store.database,
+                              clock: store.clock,
+                            ),
+                            access: reportAccess,
+                            reportsOnly: true,
                           ),
-                          access: reportAccess,
-                          reportsOnly: true,
                         ),
                       ),
                     ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            ChekiCard(
-              child: ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('备份与恢复'),
-                subtitle: const Text('完整账本、设置和附件'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.push<void>(
-                  context,
-                  MaterialPageRoute(builder: (_) => const BackupPage()),
+                  ],
                 ),
               ),
             ),
-            const SizedBox(height: 12),
-            ChekiCard(
-              child: ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('数据导入与导出'),
-                subtitle: const Text('CSV 多表、交易追加与完整快照'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.push<void>(
-                  context,
-                  MaterialPageRoute(builder: (_) => const TransportPage()),
-                ),
+            _compactCard(
+              title: '备份与恢复',
+              subtitle: '完整账本、设置和附件',
+              onTap: () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(builder: (_) => const BackupPage()),
+              ),
+            ),
+            _compactCard(
+              title: '数据导入与导出',
+              subtitle: 'CSV 多表、交易追加与完整快照',
+              onTap: () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(builder: (_) => const TransportPage()),
               ),
             ),
           ],

@@ -4,6 +4,7 @@ import '../data/catalog_store.dart' show newOperationId;
 import '../domain/record_contract.dart';
 import '../domain/record_information.dart';
 import 'components.dart';
+import 'theme.dart';
 
 /// Keeps original missing keys, extensions and precise instants unless edited.
 class ReceiptBatchInput {
@@ -294,16 +295,52 @@ class ReceiptEditor extends StatelessWidget {
         ),
         if (controller.shortcut) ...[
           const SizedBox(height: 12),
-          const Text('初始已领取，不设实际领取时间'),
-          TextButton(
-            onPressed: () => controller.exposeInitial(),
-            child: const Text('编辑初始领取信息'),
-          ),
-          if (existing)
-            TextButton(
-              onPressed: () => controller.exposeInitial(actualTime: true),
-              child: const Text('补填实际领取时间'),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: ChekiColors.surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: ChekiColors.line),
             ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '初始已领取，不设实际领取时间',
+                  style: TextStyle(fontSize: 13, color: ChekiColors.muted),
+                ),
+                const SizedBox(height: 4),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                  ),
+                  onPressed: () => controller.exposeInitial(),
+                  child: const Text('编辑初始领取信息'),
+                ),
+                if (existing)
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                    ),
+                    onPressed: () =>
+                        controller.exposeInitial(actualTime: true),
+                    child: const Text('补填实际领取时间'),
+                  ),
+                if (controller.hasInformation)
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                    ),
+                    onPressed: controller.clear,
+                    child: const Text('领取信息留空'),
+                  ),
+              ],
+            ),
+          ),
         ],
         if (controller.showEntries)
           for (final e in controller.entries) ...[
@@ -326,7 +363,7 @@ class ReceiptEditor extends StatelessWidget {
               label: const Text('添加领取批次'),
             ),
           ),
-        if (controller.hasInformation)
+        if (!controller.shortcut && controller.hasInformation)
           TextButton(onPressed: controller.clear, child: const Text('领取信息留空')),
       ],
     ),

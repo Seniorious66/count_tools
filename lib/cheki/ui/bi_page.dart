@@ -294,53 +294,73 @@ class _BiPageState extends State<BiPage> {
               ],
             ),
           ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              IconButton(
-                tooltip: switch (period.scope) {
-                  BiScope.month => '上月',
-                  BiScope.year => '上一年',
-                  BiScope.day => '前一天',
-                  BiScope.week => '上一周',
-                  BiScope.all => '上一期间',
-                },
-                onPressed:
-                    period.scope == BiScope.all || period.from == '0001-01-01'
-                    ? null
-                    : () => setState(() => period = period.move(-1)),
-                icon: const Icon(Icons.chevron_left),
+          const SizedBox(height: 6),
+          if (period.scope == BiScope.all)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Text(
+                period.label,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 13, color: ChekiColors.muted),
               ),
-              Expanded(
-                child: TextButton(
-                  onPressed: period.scope == BiScope.all ? null : date,
-                  child: Text(period.label, textAlign: TextAlign.center),
+            )
+          else
+            Row(
+              children: [
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: switch (period.scope) {
+                    BiScope.month => '上月',
+                    BiScope.year => '上一年',
+                    BiScope.day => '前一天',
+                    BiScope.week => '上一周',
+                    BiScope.all => '上一期间',
+                  },
+                  onPressed: period.from == '0001-01-01'
+                      ? null
+                      : () => setState(() => period = period.move(-1)),
+                  icon: const Icon(Icons.chevron_left),
                 ),
-              ),
-              IconButton(
-                tooltip: switch (period.scope) {
-                  BiScope.month => '下月',
-                  BiScope.year => '下一年',
-                  BiScope.day => '后一天',
-                  BiScope.week => '下一周',
-                  BiScope.all => '下一期间',
-                },
-                onPressed:
-                    period.scope == BiScope.all ||
-                        period.through == '9999-12-31'
-                    ? null
-                    : () => setState(() => period = period.move(1)),
-                icon: const Icon(Icons.chevron_right),
-              ),
-            ],
-          ),
+                Expanded(
+                  child: TextButton(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                    ),
+                    onPressed: date,
+                    child: Text(period.label, textAlign: TextAlign.center),
+                  ),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: switch (period.scope) {
+                    BiScope.month => '下月',
+                    BiScope.year => '下一年',
+                    BiScope.day => '后一天',
+                    BiScope.week => '下一周',
+                    BiScope.all => '下一期间',
+                  },
+                  onPressed: period.through == '9999-12-31'
+                      ? null
+                      : () => setState(() => period = period.move(1)),
+                  icon: const Icon(Icons.chevron_right),
+                ),
+              ],
+            ),
           // Floating input labels extend above the border, especially at 200%.
           // Keep them clear of the multiline period selector on narrow screens.
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
           DropdownButtonFormField<String>(
             initialValue: group,
             isExpanded: true,
-            decoration: const InputDecoration(labelText: '团体筛选'),
+            isDense: true,
+            decoration: const InputDecoration(
+              labelText: '团体筛选',
+              contentPadding: EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 10,
+              ),
+            ),
             items: [
               const DropdownMenuItem(value: null, child: Text('所有团体')),
               for (final g in source.records.groups.values)
@@ -352,7 +372,14 @@ class _BiPageState extends State<BiPage> {
             onChanged: (id) => setState(() => group = id),
           ),
           ExpansionTile(
-            title: const Text('更多筛选'),
+            visualDensity: VisualDensity.compact,
+            tilePadding: const EdgeInsets.symmetric(horizontal: 4),
+            shape: const Border(),
+            collapsedShape: const Border(),
+            title: const Text(
+              '更多筛选',
+              style: TextStyle(fontSize: 14, color: ChekiColors.muted),
+            ),
             children: [
               _filterField('成员', member, {
                 for (final m in source.records.members.values)
@@ -418,8 +445,11 @@ class _BiPageState extends State<BiPage> {
             KeyedSubtree(
               key: const ValueKey('bi-statistics-body'),
               child: ChekiCard(
-                child: statisticsView != _StatisticsView.members
-                    ? SpendingPanel(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (statisticsView != _StatisticsView.members)
+                      SpendingPanel(
                         key: ValueKey('bi-view-${statisticsView.name}'),
                         source: source,
                         period: period,
@@ -431,7 +461,8 @@ class _BiPageState extends State<BiPage> {
                             statisticsView == _StatisticsView.groupExpenses,
                         framed: false,
                       )
-                    : Column(
+                    else
+                      Column(
                         key: const ValueKey('bi-view-members'),
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -476,31 +507,49 @@ class _BiPageState extends State<BiPage> {
                             _memberRow(source, report, m, denominator),
                         ],
                       ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            TextButton(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => _BiRecordsPage(
-                    store: widget.records,
-                    ids: report.rows.map((r) => r.id).toSet(),
-                    label: '所选期间记录',
-                    filterByDay: false,
-                    filter: filter,
-                    group: group,
-                  ),
+                    const Divider(height: 20, color: ChekiColors.line),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                        ),
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => _BiRecordsPage(
+                              store: widget.records,
+                              ids: report.rows.map((r) => r.id).toSet(),
+                              label: '所选期间记录',
+                              filterByDay: false,
+                              filter: filter,
+                              group: group,
+                            ),
+                          ),
+                        ),
+                        icon: const Icon(Icons.chevron_right, size: 18),
+                        iconAlignment: IconAlignment.end,
+                        label: const Text('查看所选期间记录'),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              child: const Text('查看所选期间记录'),
             ),
+            const SizedBox(height: 12),
             KeyedSubtree(
               key: const ValueKey('bi-daily-section'),
               child: _section(context, '每日张数', [
                 if (report.days.isEmpty) const Text('没有发生日期记录'),
                 if (report.days.isNotEmpty)
                   SizedBox(
-                    height: 120,
+                    height:
+                        report.days.keys.whereType<String>().length <= 1
+                            ? 28
+                            : 96,
                     child: Semantics(
                       label:
                           '每日张数趋势，${report.days.keys.whereType<String>().length}个日期；下方列表可查看具体数量',
@@ -1274,6 +1323,38 @@ class _DailyLine extends CustomPainter {
     if (points.isEmpty) return;
     final maximum = math.max(1, points.map((p) => p.$2).reduce(math.max));
     final span = points.last.$1.difference(points.first.$1).inDays;
+    final gridPaint = Paint()
+      ..color = ChekiColors.line
+      ..strokeWidth = 1;
+    if (points.length == 1) {
+      final y = size.height / 2;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(
+            center: Offset(size.width / 2, y),
+            width: size.width,
+            height: 8,
+          ),
+          const Radius.circular(4),
+        ),
+        Paint()..color = ChekiColors.blue,
+      );
+      canvas.drawCircle(
+        Offset(size.width - 12, y),
+        3.5,
+        Paint()..color = ChekiColors.blueInk,
+      );
+      canvas.drawCircle(
+        Offset(size.width - 12, y),
+        3.5,
+        statisticsOutlinePaint(),
+      );
+      return;
+    }
+    for (final ratio in [0.0, 0.5, 1.0]) {
+      final y = 8 + (size.height - 16) * ratio;
+      canvas.drawLine(Offset(8, y), Offset(size.width - 8, y), gridPaint);
+    }
     final paint = Paint()
       ..color = ChekiColors.blueInk
       ..strokeWidth = 2

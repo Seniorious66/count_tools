@@ -741,13 +741,40 @@ class _RecordInformationViewState extends State<RecordInformationView> {
     super.dispose();
   }
 
+  Widget _kvRow(String label, String value) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 1.5),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 88,
+          child: Text(
+            label,
+            style: const TextStyle(fontSize: 14, color: ChekiColors.muted),
+          ),
+        ),
+        Expanded(
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: ChekiColors.ink,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) => ChekiCard(
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('发生日期：${info.occurredOn?.value ?? '未填写'}'),
-        Text('张数：${info.quantity ?? '未填写'}'),
+        _kvRow('发生日期', info.occurredOn?.value ?? '未填写'),
+        _kvRow('张数', '${info.quantity ?? '未填写'}'),
         FutureBuilder<RecordReadModel>(
           future: _labels,
           builder: (context, snapshot) {
@@ -763,29 +790,49 @@ class _RecordInformationViewState extends State<RecordInformationView> {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '尺寸：${info.sizeId == null ? '未填写' : labels.sizes[info.sizeId]?.name ?? '尺寸信息不可用'}',
+                _kvRow(
+                  '尺寸',
+                  info.sizeId == null
+                      ? '未填写'
+                      : labels.sizes[info.sizeId]?.name ?? '尺寸信息不可用',
                 ),
-                Text(
-                  '参与成员：${info.memberIds == null || info.memberIds!.isEmpty ? '未填写' : info.memberIds!.map((id) => widget.historical ? labels.historicalMemberLabel(info, id) : labels.recordMemberLabel(info, id)).join('、')}',
+                _kvRow(
+                  '参与成员',
+                  info.memberIds == null || info.memberIds!.isEmpty
+                      ? '未填写'
+                      : info.memberIds!
+                            .map(
+                              (id) => widget.historical
+                                  ? labels.historicalMemberLabel(info, id)
+                                  : labels.recordMemberLabel(info, id),
+                            )
+                            .join('、'),
                 ),
               ],
             );
           },
         ),
-        Text('属性：${info.signature?.label ?? '未填写'}'),
+        _kvRow('属性', info.signature?.label ?? '未填写'),
         if (info.signature == SignatureKind.signed)
-          Text(
-            '背签：${info.backSigned == null
+          _kvRow(
+            '背签',
+            info.backSigned == null
                 ? '未填写'
                 : info.backSigned!
                 ? '是'
-                : '否'}',
+                : '否',
           ),
-        Text('领取：${info.receiptStatus?.label ?? '未填写'}'),
-        Text('已领取张数：${info.receivedQuantity ?? '未填写'}'),
-        for (final line in recordReceiptLines(info)) Text(line),
-        if (info.note != null) Text('备注：${info.note}'),
+        _kvRow('领取状态', info.receiptStatus?.label ?? '未填写'),
+        _kvRow('已领取张数', '${info.receivedQuantity ?? '未填写'}'),
+        for (final line in recordReceiptLines(info))
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              line.replaceAll('\n', ' · '),
+              style: const TextStyle(fontSize: 13, color: ChekiColors.muted),
+            ),
+          ),
+        if (info.note != null) _kvRow('备注', info.note!),
       ],
     ),
   );

@@ -10,11 +10,13 @@ class CompactRecordContent extends StatelessWidget {
     required this.attributesReceipt,
     required this.cost,
     required this.onTap,
+    this.showDate = true,
     super.key,
   });
   final String date, quantitySize, attributesReceipt, cost;
   final List<({String name, Color color})> members;
   final VoidCallback onTap;
+  final bool showDate;
 
   @override
   Widget build(BuildContext context) {
@@ -43,10 +45,19 @@ class CompactRecordContent extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(date, style: const TextStyle(fontSize: 14, height: 1.3)),
-                  const SizedBox(height: 4),
+                  if (showDate) ...[
+                    Text(
+                      date,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        height: 1.3,
+                        color: ChekiColors.muted,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                  ],
                   ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 46),
+                    constraints: BoxConstraints(minHeight: showDate ? 44 : 38),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
@@ -73,7 +84,7 @@ class CompactRecordContent extends StatelessWidget {
                           ),
                           const SizedBox(width: 6),
                         ],
-                        Expanded(
+                        Flexible(
                           child: Text(
                             summary,
                             maxLines: 2,
@@ -86,12 +97,23 @@ class CompactRecordContent extends StatelessWidget {
                           ),
                         ),
                         if (members.length > 1) ...[
-                          const SizedBox(width: 4),
-                          Text(
-                            '等${members.length}人',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: ChekiColors.muted,
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: ChekiColors.blue,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              '等${members.length}人',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: ChekiColors.blueInk,
+                              ),
                             ),
                           ),
                         ],
@@ -107,23 +129,61 @@ class CompactRecordContent extends StatelessWidget {
                     : CrossAxisAlignment.end,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  for (final text in [
-                    quantitySize,
-                    attributesReceipt,
-                    if (cost.isNotEmpty) cost,
-                  ])
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 1.5),
+                    child: Text(
+                      quantitySize,
+                      textAlign: stacked ? TextAlign.start : TextAlign.end,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        height: 1.35,
+                        fontWeight: FontWeight.w600,
+                        color: ChekiColors.ink,
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 1.5),
+                    child: Text(
+                      attributesReceipt
+                          .replaceAll('领取信息未填写', '领取未填')
+                          .replaceAll('属性未填写', '属性未填'),
+                      textAlign: stacked ? TextAlign.start : TextAlign.end,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        height: 1.35,
+                        color: ChekiColors.muted,
+                      ),
+                    ),
+                  ),
+                  if (cost.isNotEmpty)
                     Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: Text(
-                        text,
-                        textAlign: stacked ? TextAlign.start : TextAlign.end,
-                        style: const TextStyle(fontSize: 12, height: 1.4),
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 1.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: ChekiColors.pink,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          cost,
+                          textAlign: stacked ? TextAlign.start : TextAlign.end,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            height: 1.3,
+                            fontWeight: FontWeight.w600,
+                            color: ChekiColors.pinkInk,
+                          ),
+                        ),
                       ),
                     ),
                 ],
               );
               return ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 72),
+                constraints: BoxConstraints(minHeight: showDate ? 68 : 56),
                 child: stacked
                     ? Column(
                         mainAxisSize: MainAxisSize.min,
@@ -136,9 +196,9 @@ class CompactRecordContent extends StatelessWidget {
                       )
                     : Row(
                         children: [
-                          Expanded(flex: 6, child: identity),
-                          const SizedBox(width: 12),
-                          Expanded(flex: 4, child: details),
+                          Expanded(flex: 5, child: identity),
+                          const SizedBox(width: 8),
+                          Expanded(flex: 5, child: details),
                         ],
                       ),
               );

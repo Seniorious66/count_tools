@@ -394,28 +394,36 @@ class _RecordListPageState extends State<RecordListPage>
                 ),
               ),
             for (final group in days) ...[
-              const SizedBox(height: 20),
-              Text(
-                group.day ?? '发生日期未填写',
-                style: Theme.of(context).textTheme.titleMedium,
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                runSpacing: 2,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    group.day ?? '发生日期未填写',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: ChekiColors.ink,
+                    ),
+                  ),
+                  Text(
+                    '${group.summary.quantityLabel} 张 · 成员 ${group.summary.memberQuantityLabel} 张'
+                    '${group.summary.bySize.isEmpty ? '' : ' · ${group.summary.bySize.entries.map((e) => '${m.sizes[e.key]?.name ?? '尺寸信息不可用'} ${e.value}张').join(' · ')}'}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: ChekiColors.muted,
+                    ),
+                  ),
+                ],
               ),
-              Text(
-                '${group.summary.quantityLabel} 张 · 成员 ${group.summary.memberQuantityLabel} 张',
-              ),
-              if (group.summary.bySize.isNotEmpty)
-                Text(
-                  group.summary.bySize.entries
-                      .map(
-                        (e) =>
-                            '${m.sizes[e.key]?.name ?? '尺寸信息不可用'} ${e.value}张',
-                      )
-                      .join(' · '),
-                ),
               for (final b in bundleRecords(group.records))
                 _RecordTile(
                   record: b.representative,
                   bundle: b,
                   model: m,
+                  showDate: group.day == null,
                   onTap: () => bundleDetail(b),
                 ),
             ],
@@ -439,8 +447,24 @@ class _SummaryView extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text('${summary.quantityLabel} 张'),
-      Text('成员张数 ${summary.memberQuantityLabel}'),
+      Wrap(
+        spacing: 10,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            '${summary.quantityLabel} 张',
+            style: const TextStyle(
+              fontSize: 28,
+              fontWeight: FontWeight.w600,
+              color: ChekiColors.ink,
+            ),
+          ),
+          Text(
+            '成员张数 ${summary.memberQuantityLabel}',
+            style: const TextStyle(fontSize: 14, color: ChekiColors.blueInk),
+          ),
+        ],
+      ),
       if (summary.unknownQuantityRecords > 0)
         Text('张数未填写 ${summary.unknownQuantityRecords} 条'),
       if (summary.unknownDateRecords > 0)
@@ -459,22 +483,25 @@ class _RecordTile extends StatelessWidget {
     required this.model,
     required this.onTap,
     this.bundle,
+    this.showDate = true,
   });
   final StoredRecord record;
   final RecordReadModel model;
   final VoidCallback onTap;
   final RecordBundle? bundle;
+  final bool showDate;
   @override
   Widget build(BuildContext context) {
     final i = record.information;
     final quantity = bundle?.quantity ?? i.quantity;
     return Padding(
-      padding: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.only(top: 10),
       child: ChekiCard(
         padding: const EdgeInsets.all(12),
         child: CompactRecordContent(
           key: ValueKey('record-${record.id}'),
           onTap: onTap,
+          showDate: showDate,
           date: i.occurredOn?.value ?? '发生日期未填写',
           members: [
             for (final id in i.memberIds ?? <String>[])

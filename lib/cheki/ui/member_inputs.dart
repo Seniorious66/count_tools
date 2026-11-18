@@ -58,10 +58,10 @@ class MemberMultiSelectField extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text('参与成员'),
-        const SizedBox(height: 8),
+        const SizedBox(height: 6),
         SizedBox(
           width: double.infinity,
-          child: OutlinedButton.icon(
+          child: OutlinedButton(
             onPressed: enabled
                 ? () async {
                     final next = await showDialog<List<String>>(
@@ -74,11 +74,33 @@ class MemberMultiSelectField extends StatelessWidget {
                     if (next != null && context.mounted) onChanged(next);
                   }
                 : null,
-            icon: const Icon(Icons.expand_more),
-            label: Text(
-              selectedIds.isEmpty ? '选择成员' : '已选 ${selectedIds.length} 位 · 修改',
+            style: OutlinedButton.styleFrom(
+              alignment: Alignment.centerLeft,
+              backgroundColor: ChekiColors.surface,
+              foregroundColor: ChekiColors.ink,
+              side: const BorderSide(color: ChekiColors.inputBorder),
+              minimumSize: const Size(44, 48),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
             ),
-            style: OutlinedButton.styleFrom(minimumSize: const Size(44, 48)),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    selectedIds.isEmpty
+                        ? '选择成员'
+                        : '已选 ${selectedIds.length} 位 · 修改',
+                    style: const TextStyle(
+                      fontSize: 15,
+                      color: ChekiColors.ink,
+                    ),
+                  ),
+                ),
+                const Icon(Icons.arrow_drop_down, color: ChekiColors.muted),
+              ],
+            ),
           ),
         ),
         if (selectedIds.isNotEmpty) ...[

@@ -109,6 +109,12 @@ ThemeData chekiTheme() {
       indicatorColor: ChekiColors.blue,
       labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
     ),
+    chipTheme: const ChipThemeData(
+      backgroundColor: ChekiColors.surface,
+      selectedColor: ChekiColors.blue,
+      secondarySelectedColor: ChekiColors.blue,
+      checkmarkColor: ChekiColors.blueInk,
+    ),
     dividerColor: ChekiColors.line,
   );
 }

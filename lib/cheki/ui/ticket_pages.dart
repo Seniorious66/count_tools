@@ -106,12 +106,33 @@ class TicketOverview extends StatelessWidget {
       key: ValueKey('home-action-$label'),
       style: FilledButton.styleFrom(
         backgroundColor: color,
-        foregroundColor: ChekiColors.ink,
-        minimumSize: const Size(44, 56),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        foregroundColor:
+            label == '券' ? ChekiColors.pinkInk : ChekiColors.blueInk,
+        minimumSize: const Size(44, 54),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: ChekiColors.background, width: 3),
+        ),
       ),
       onPressed: action,
-      child: Text(label),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            label == '券'
+                ? Icons.confirmation_number_outlined
+                : Icons.add_a_photo_outlined,
+            size: 18,
+          ),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+          ),
+        ],
+      ),
     ),
   );
 }
@@ -326,17 +347,36 @@ class _TicketLibraryPageState extends State<TicketLibraryPage>
             Wrap(
               spacing: 8,
               runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 FilledButton.icon(
                   onPressed: () => edit('purchase'),
-                  icon: const Icon(Icons.add),
+                  icon: const Icon(Icons.add, size: 18),
                   label: const Text('购券'),
                 ),
-                TextButton(
+                OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: ChekiColors.ink,
+                    side: const BorderSide(color: ChekiColors.line),
+                    backgroundColor: ChekiColors.surface,
+                    minimumSize: const Size(44, 48),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
                   onPressed: () => edit('definition'),
                   child: const Text('新增券种'),
                 ),
-                TextButton(
+                OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: ChekiColors.ink,
+                    side: const BorderSide(color: ChekiColors.line),
+                    backgroundColor: ChekiColors.surface,
+                    minimumSize: const Size(44, 48),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
                   onPressed: () => edit(
                     'setting',
                     original: m.objects
@@ -354,10 +394,18 @@ class _TicketLibraryPageState extends State<TicketLibraryPage>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('可用券'),
+                    const Text(
+                      '可用券',
+                      style: TextStyle(fontSize: 13, color: ChekiColors.pinkInk),
+                    ),
+                    const SizedBox(height: 4),
                     Text(
                       '${m.available} 张',
-                      style: const TextStyle(fontSize: 32),
+                      style: const TextStyle(
+                        fontSize: 34,
+                        fontWeight: FontWeight.w600,
+                        color: ChekiColors.ink,
+                      ),
                     ),
                     if (m.allPools.where((p) => p.expired(m.day)).isNotEmpty)
                       Text(
@@ -467,8 +515,10 @@ class _TicketGrid extends StatelessWidget {
             .where((p) => !p.expired(model.day))
             .fold(0, (q, p) => q + p.quantity);
         final label = model.label(d);
+        final mutedCard = status == '已停用' || available == 0;
         return ChekiCard(
           key: ValueKey('ticket-stock-${d.id}'),
+          color: mutedCard ? ChekiColors.background : ChekiColors.surface,
           padding: const EdgeInsets.all(12),
           child: Semantics(
             button: true,
@@ -479,28 +529,59 @@ class _TicketGrid extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    label,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                    ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          label,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: mutedCard
+                                ? ChekiColors.muted
+                                : ChekiColors.ink,
+                          ),
+                        ),
+                      ),
+                      if (status != null)
+                        Container(
+                          margin: const EdgeInsets.only(left: 4),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: ChekiColors.line,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            status,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: ChekiColors.muted,
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 4),
                   Text(
                     model.scopeLabel(d),
-                    style: const TextStyle(fontSize: 13),
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: ChekiColors.muted,
+                    ),
                   ),
-                  if (status != null)
-                    Text(status, style: const TextStyle(fontSize: 13)),
                   const SizedBox(height: 8),
                   Text(
                     '$available 张',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 24,
                       fontWeight: FontWeight.w600,
+                      color: mutedCard ? ChekiColors.muted : ChekiColors.ink,
                     ),
                   ),
                   // Keep expiry/near-expiry semantics exactly as the full reader.
