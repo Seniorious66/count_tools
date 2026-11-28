@@ -12,6 +12,7 @@ import 'record_store.dart' show RecordStore;
 class TicketObject {
   TicketObject.fromRow(
     Map<String, Object?> row, {
+    this.isReleased = false,
     this.inheritedBasis = false,
     this.inheritedUnitCost,
   }) : raw = copySqlRow(row) {
@@ -38,6 +39,9 @@ class TicketObject {
     allocations;
   }
   final Map<String, Object?> raw;
+  final bool isReleased;
+  bool get isDraft =>
+      !posted && !isReleased && (kind == 'purchase' || kind == 'adjustment');
   final bool inheritedBasis;
   final TicketMoney? inheritedUnitCost;
   TicketMoney? get unitCost =>
@@ -166,9 +170,7 @@ class TicketModel {
     });
   }
 
-  List<TicketObject> get drafts => objects
-      .where((e) => !e.posted && ['purchase', 'adjustment'].contains(e.kind))
-      .toList();
+  List<TicketObject> get drafts => objects.where((e) => e.isDraft).toList();
 }
 
 /// Balances are derived from source entries and immutable allocation references.
@@ -717,10 +719,25 @@ Future<List<TicketObject>> loadTicketObjects(DatabaseExecutor db) async {
       bases[r['ticket_id']] = r;
     }
   }
+  // Bindings survive an edit or deletion. Only the current children remain posted.
+  // Earlier schemas may have neither (or only one) of the binding tables.
+  final released = <Object?>{};
+  final bindingTables = await db.rawQuery(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name IN "
+    "('cheki_entry_ticket_bindings','cheki_transfer_bindings')",
+  );
+  for (final table in bindingTables) {
+    final rows = await db.rawQuery(
+      'SELECT b.ticket_id FROM ${table['name']} b '
+      'JOIN ${TicketSchema.objects} t ON t.id=b.ticket_id WHERE t.posted=0',
+    );
+    released.addAll(rows.map((row) => row['ticket_id']));
+  }
   return (await db.query(TicketSchema.objects, orderBy: 'seq')).map((r) {
     final b = bases[r['id']];
     return TicketObject.fromRow(
       r,
+      isReleased: released.contains(r['id']),
       inheritedBasis: b != null,
       inheritedUnitCost: b?['unit_cost'] == null
           ? null

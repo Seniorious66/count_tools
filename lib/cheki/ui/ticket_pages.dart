@@ -658,7 +658,11 @@ String entrySummary(TicketObject e) {
   final i = e.information;
   return '${i.day ?? '日期未填写'} · ${i.quantity == null ? '张数未填写' : '${i.quantity} 张'}'
       '${i.expiry == null ? '' : ' · ${i.expiry} 截止'}${e.unitCost == null ? '' : ' · 每张成本 ¥${e.unitCost!.roundedYuan}'}'
-      '${e.posted ? '' : ' · 未入账'}';
+      '${e.isReleased
+          ? ' · 已撤销'
+          : e.posted
+          ? ''
+          : ' · 未入账'}';
 }
 
 class TicketDetailPage extends StatefulWidget {
@@ -763,30 +767,31 @@ class _TicketDetailPageState extends State<TicketDetailPage>
                     Text('录入 ${e.raw['created_at']}'),
                     Wrap(
                       children: [
-                        TextButton(
-                          onPressed: () async {
-                            final transfers = TransferStore(
-                              store.database,
-                              clock: store.clock,
-                            );
-                            final transfer = await transfers.forTicket(e.id);
-                            if (!context.mounted) return;
-                            if (transfer != null) {
-                              await Navigator.push<void>(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => TransferDetailPage(
-                                    store: transfers,
-                                    id: transfer.id,
-                                  ),
-                                ),
+                        if (!e.isReleased)
+                          TextButton(
+                            onPressed: () async {
+                              final transfers = TransferStore(
+                                store.database,
+                                clock: store.clock,
                               );
-                            } else {
-                              await edit(e.kind, original: e);
-                            }
-                          },
-                          child: const Text('修改 / 撤销入账'),
-                        ),
+                              final transfer = await transfers.forTicket(e.id);
+                              if (!context.mounted) return;
+                              if (transfer != null) {
+                                await Navigator.push<void>(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => TransferDetailPage(
+                                      store: transfers,
+                                      id: transfer.id,
+                                    ),
+                                  ),
+                                );
+                              } else {
+                                await edit(e.kind, original: e);
+                              }
+                            },
+                            child: const Text('修改 / 撤销入账'),
+                          ),
                         TextButton(
                           onPressed: () => Navigator.push<void>(
                             context,

@@ -317,7 +317,7 @@ class BiReport {
       }
       final i = t.information;
       if (!t.posted) {
-        if (period.contains(i.day)) draftCount++;
+        if (t.isDraft && period.contains(i.day)) draftCount++;
         continue;
       }
       final q = i.quantity!;

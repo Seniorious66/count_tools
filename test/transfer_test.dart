@@ -358,6 +358,12 @@ void main() {
         posted: false,
       );
       expect(revoke.children, isEmpty);
+      final model = await tickets.readModel();
+      expect(model.drafts, isEmpty);
+      expect(
+        model.objects.where((e) => e.isReleased).map((e) => e.id),
+        unorderedEquals(r.children),
+      );
       expect((await tickets.readModel()).pools(source).single.quantity, 2);
       expect((await tickets.readModel()).pools(target), isEmpty);
       expect((await transfers.history(r.id)).length, 2);

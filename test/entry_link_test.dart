@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:count_tools/cheki/data/bi_query.dart';
 import 'package:count_tools/cheki/data/catalog_contract.dart';
 import 'package:count_tools/cheki/data/catalog_store.dart';
 import 'package:count_tools/cheki/data/identity_store.dart';
@@ -138,6 +139,46 @@ void main() {
   });
   Future<void> valid() async =>
       StorageSchema.validate(await records.database(), StorageSchema.version);
+  test(
+    'edited and deleted deductions keep history without becoming drafts',
+    () async {
+      await buy(base, 10, price: '20');
+      Future<StoredRecord> consume(int q, String op, [StoredRecord? old]) =>
+          entries.save(
+            info(q: q),
+            original: old,
+            operationId: op,
+            plan: plan([line(a, base, q)]),
+          );
+      await consume(4, 'four');
+      final six = await consume(6, 'six');
+      final five = await consume(5, 'five', six);
+      final one = await consume(1, 'one');
+      await entries.deleteRecords([one], operationId: 'remove');
+      await consume(6, 'six-again', five);
+      final draft = await tickets.save(
+        kind: 'adjustment',
+        information: TicketInformation({'quantity': -1}),
+        operationId: 'manual-negative',
+      );
+      final model = await tickets.readModel();
+      expect(model.available, 0);
+      expect(model.drafts.map((t) => t.id), [draft.id]);
+      expect(
+        model.objects
+            .where((t) => t.isReleased)
+            .map((t) => t.information.quantity),
+        [-6, -5, -1],
+      );
+      final report = (await BiStore(
+        records.database,
+        clock: () => clock,
+      ).read()).report(BiPeriod(BiScope.all, '2026-10-13'));
+      expect(report.draftCount, 1);
+      expect(report.csv(), contains('"draft","excluded","未入账草稿","","1"'));
+      await valid();
+    },
+  );
   test(
     'one Cheki multiple coupons and member participation only actual record quantity',
     () async {
