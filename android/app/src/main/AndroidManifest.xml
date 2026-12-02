@@ -24,6 +24,14 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <provider
+            android:name=".PhoneBackupBridgeProvider"
+            android:authorities="${applicationId}.phonebackup.bridge"
+            android:exported="true">
+            <meta-data
+                android:name="com.seniorious66.phonebackup.BRIDGE_VERSION"
+                android:value="1" />
+        </provider>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

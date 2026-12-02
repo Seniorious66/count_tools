@@ -1,5 +1,7 @@
 # 统计工具后续开发指导
 
+2026-12-02 v1.6.0 / M6 / 正式 1.3.0-rc.1 / 16000 本地与签名 APK 完成/待实机与跨端联验：Android 原生层接入 PhoneBackup v1 跨应用数据桥接（`PhoneBackupBridgeCore.kt`、`PhoneBackupBridgeProvider.kt`、`AndroidManifest.xml`），Dart/Flutter 零改动、零新增依赖、`schema 9` 无迁移；原生单测 9/9、Flutter 522/522、静态零问题、恢复 15/流程 27/Git 5、生产 62 Pub / 87 Maven 审计 0 匹配及固定签名/`aapt2` 清单核验通过。手机最近已装 15021，M5/M6 待复核，无下一已排期开发包。[本地交付与未验](acceptance/V160_HANDOFF_20261202.md)。
+
 2026-11-18 r10/正式1.2.0-rc.16/15020本地与签名APK完成/待集中无线实机验收：8项UI视觉统一与单屏紧凑化修订齐备；Flutter全量521项一次全绿（0失败/0跳过），6项新专项、静态零问题、隔离恢复15/流程27/Git5、生产审计/固定签名通过；schema9无迁移。手机最近15019，M5待复核。26主线本地完成，无下一批准可执行包；cheki-6保持PAUSED。[本地交付与未验](acceptance/V151_R10_HANDOFF_20261118.md)、[规格](requirements/UI_COMPACT_POLISH_FIX_20261118.md)。
 
 2026-11-08 r9/正式1.2.0-rc.15/15019本地与签名APK完成/待集中无线实机验收：截止六位输入与自然周回归齐备；Flutter全量515项首次513通过/2失败，失败文件串行复跑通过，静态、隔离恢复、生产审计/固定签名通过；schema9无迁移。手机最近15018，M5待复核。25主线本地完成，无下一批准可执行包；cheki-6保持PAUSED。 [本地交付与未验](acceptance/V151_R9_HANDOFF_20261108.md)。
