@@ -512,6 +512,10 @@ class _RecordTile extends StatelessWidget {
                     : Color(0xff000000 | model.members[id]!.colorRgb!),
               ),
           ],
+          memberGroups: [
+            for (final id in i.memberIds ?? <String>[])
+              model.groups[model.members[id]?.groupId]?.knownName,
+          ],
           quantitySize:
               '${quantity == null ? '张数未填写' : '$quantity 张'} · ${i.sizeId == null ? '尺寸未填写' : model.sizes[i.sizeId]?.name ?? '尺寸信息不可用'}',
           attributesReceipt:

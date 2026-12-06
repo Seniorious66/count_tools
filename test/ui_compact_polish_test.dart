@@ -265,4 +265,183 @@ void main() {
       expect(t.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'record card allocates adaptive full-row width and formats multi-member by group and color dots without 等N人',
+    (t) async {
+      final semantics = t.ensureSemantics();
+      await mount(
+        t,
+        Scaffold(
+          body: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              ChekiCard(
+                key: const ValueKey('card-single-long'),
+                padding: const EdgeInsets.all(12),
+                child: CompactRecordContent(
+                  date: '2026-12-06',
+                  members: const [
+                    (name: 'yemeutsutsu-小梦', color: Color(0xFFE57399)),
+                  ],
+                  memberGroups: const ['yemeutsutsu'],
+                  quantitySize: '1 张 · 三寸',
+                  attributesReceipt: '带签 · 已领取',
+                  cost: '花费：¥80',
+                  onTap: () {},
+                ),
+              ),
+              ChekiCard(
+                key: const ValueKey('card-same-group'),
+                padding: const EdgeInsets.all(12),
+                child: CompactRecordContent(
+                  date: '2026-12-05',
+                  members: const [
+                    (name: 'yemeutsutsu-小梦', color: Color(0xFFE57399)),
+                    (name: 'yemeutsutsu-七海', color: Color(0xFF81C784)),
+                  ],
+                  memberGroups: const ['yemeutsutsu', 'yemeutsutsu'],
+                  quantitySize: '2 张 · 三寸',
+                  attributesReceipt: '带签 · 背签 · 已领取',
+                  cost: '花费：¥160',
+                  onTap: () {},
+                ),
+              ),
+              ChekiCard(
+                key: const ValueKey('card-cross-group'),
+                padding: const EdgeInsets.all(12),
+                child: CompactRecordContent(
+                  date: '2026-12-04',
+                  members: const [
+                    (name: 'yemeutsutsu-Aoi', color: Color(0xFF5C9CE6)),
+                    (name: '晨星-A', color: Color(0xFF123456)),
+                    (name: 'Astoria-小夏', color: Color(0xFFFFB74D)),
+                    (name: 'Astoria-小冬', color: Color(0xFF9575CD)),
+                  ],
+                  memberGroups: const [
+                    'yemeutsutsu',
+                    '晨星',
+                    'Astoria',
+                    'Astoria',
+                  ],
+                  quantitySize: '1 张 · 五寸',
+                  attributesReceipt: '无签 · 未领取',
+                  cost: '',
+                  onTap: () {},
+                ),
+              ),
+              ChekiCard(
+                key: const ValueKey('card-extreme-right'),
+                padding: const EdgeInsets.all(12),
+                child: CompactRecordContent(
+                  date: '发生日期未填写',
+                  members: const [
+                    (name: 'yemeutsutsu-小梦', color: Color(0xFFE57399)),
+                  ],
+                  memberGroups: const ['yemeutsutsu'],
+                  quantitySize: '张数未填写 · 尺寸未填写',
+                  attributesReceipt: '带签 · 背签 · 部分领取',
+                  cost: '花费：¥123456',
+                  onTap: () {},
+                ),
+              ),
+            ],
+          ),
+        ),
+        width: 390,
+        height: 844,
+      );
+
+      // 1. Single long group gets significantly >50% width and fills row with right + 8dp gap.
+      final singleCard = find.byKey(const ValueKey('card-single-long'));
+      final left1 = t.getRect(
+        find.descendant(
+          of: singleCard,
+          matching: find.byKey(const ValueKey('record-identity')),
+        ),
+      );
+      final right1 = t.getRect(
+        find.descendant(
+          of: singleCard,
+          matching: find.byKey(const ValueKey('record-facts')),
+        ),
+      );
+      expect(left1.width, greaterThan(right1.width * 1.5));
+      expect((right1.left - left1.right).round(), 8);
+      expect((left1.width + 8 + right1.width).round(), 334);
+
+      // 2. Same-group multi-member shows full group name + 2 dots, no 等2人.
+      final sameCard = find.byKey(const ValueKey('card-same-group'));
+      expect(
+        find.descendant(of: sameCard, matching: find.text('yemeutsutsu')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: sameCard, matching: find.text('等2人')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: sameCard,
+          matching: find.byKey(const ValueKey('record-color-dot-0')),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: sameCard,
+          matching: find.byKey(const ValueKey('record-color-dot-1')),
+        ),
+        findsOneWidget,
+      );
+
+      // 3. Cross-group multi-member truncates each distinct group to first 5 chars, keeps all 4 color dots & full Semantics.
+      final crossCard = find.byKey(const ValueKey('card-cross-group'));
+      expect(
+        find.descendant(
+          of: crossCard,
+          matching: find.text('yemeu · 晨星 · Astor'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: crossCard, matching: find.text('等4人')),
+        findsNothing,
+      );
+      for (var i = 0; i < 4; i++) {
+        expect(
+          find.descendant(
+            of: crossCard,
+            matching: find.byKey(ValueKey('record-color-dot-$i')),
+          ),
+          findsOneWidget,
+        );
+      }
+      expect(
+        find.semantics.byLabel(
+          RegExp('yemeutsutsu-Aoi.*晨星-A.*Astoria-小夏.*Astoria-小冬'),
+        ),
+        findsOneWidget,
+      );
+
+      // 4. Extreme right-side text respects 42% cap without crushing left.
+      final extremeCard = find.byKey(const ValueKey('card-extreme-right'));
+      final leftE = t.getRect(
+        find.descendant(
+          of: extremeCard,
+          matching: find.byKey(const ValueKey('record-identity')),
+        ),
+      );
+      final rightE = t.getRect(
+        find.descendant(
+          of: extremeCard,
+          matching: find.byKey(const ValueKey('record-facts')),
+        ),
+      );
+      expect(rightE.width, lessThanOrEqualTo((334 - 8) * 0.42 + 0.5));
+      expect(leftE.width, greaterThanOrEqualTo((334 - 8) * 0.57));
+      expect(t.takeException(), isNull);
+      semantics.dispose();
+    },
+  );
 }

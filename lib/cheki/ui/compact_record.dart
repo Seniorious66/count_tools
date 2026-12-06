@@ -11,17 +11,110 @@ class CompactRecordContent extends StatelessWidget {
     required this.cost,
     required this.onTap,
     this.showDate = true,
+    this.memberGroups,
     super.key,
   });
   final String date, quantitySize, attributesReceipt, cost;
   final List<({String name, Color color})> members;
+  final List<String?>? memberGroups;
   final VoidCallback onTap;
   final bool showDate;
+
+  static String _firstFive(String text) {
+    final trimmed = text.trim();
+    final runes = trimmed.runes.toList(growable: false);
+    if (runes.length <= 5) return trimmed;
+    return String.fromCharCodes(runes.take(5));
+  }
+
+  String _groupOf(int index) {
+    final explicit = memberGroups != null && index < memberGroups!.length
+        ? memberGroups![index]?.trim()
+        : null;
+    if (explicit != null && explicit.isNotEmpty) return explicit;
+    final label = members[index].name.trim();
+    final dash = label.lastIndexOf('-');
+    if (dash > 0) return label.substring(0, dash).trim();
+    return '';
+  }
+
+  String _identityTitle() {
+    if (members.isEmpty) return '成员未填写';
+    if (members.length == 1) return members.first.name;
+    final groups = <String>[];
+    var hasUnknown = false;
+    for (var i = 0; i < members.length; i++) {
+      final g = _groupOf(i);
+      if (g.isEmpty) {
+        hasUnknown = true;
+      } else if (!groups.contains(g)) {
+        groups.add(g);
+      }
+    }
+    if (groups.isEmpty) return members.first.name;
+    if (groups.length == 1 && !hasUnknown) return groups.first;
+    final parts = [
+      for (final g in groups) _firstFive(g),
+      if (hasUnknown) '未填团',
+    ];
+    return parts.join(' · ');
+  }
+
+  Widget _colorDots() {
+    final dots = <Widget>[
+      for (var i = 0; i < members.length; i++)
+        Container(
+          key: ValueKey('record-color-dot-$i'),
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(
+            color: members[i].color,
+            shape: BoxShape.circle,
+            border: Border.all(color: ChekiColors.inputBorder),
+          ),
+        ),
+    ];
+    if (dots.length <= 3) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < dots.length; i++)
+            Padding(
+              padding: EdgeInsets.only(top: i == 0 ? 0 : 4),
+              child: dots[i],
+            ),
+        ],
+      );
+    }
+    final columns = <List<Widget>>[];
+    for (var i = 0; i < dots.length; i += 3) {
+      columns.add(dots.sublist(i, i + 3 > dots.length ? dots.length : i + 3));
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var c = 0; c < columns.length; c++)
+          Padding(
+            padding: EdgeInsets.only(left: c == 0 ? 0 : 4),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var r = 0; r < columns[c].length; r++)
+                  Padding(
+                    padding: EdgeInsets.only(top: r == 0 ? 0 : 4),
+                    child: columns[c][r],
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final names = members.map((m) => m.name).join('、');
-    final summary = members.isEmpty ? '成员未填写' : members.first.name;
+    final summary = _identityTitle();
     return Semantics(
       button: true,
       label: [
@@ -62,29 +155,10 @@ class CompactRecordContent extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
                         if (members.isNotEmpty) ...[
-                          Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              for (final m in members.take(3))
-                                Container(
-                                  width: 8,
-                                  height: 8,
-                                  margin: const EdgeInsets.symmetric(
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: m.color,
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: ChekiColors.inputBorder,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
+                          _colorDots(),
                           const SizedBox(width: 6),
                         ],
-                        Flexible(
+                        Expanded(
                           child: Text(
                             summary,
                             maxLines: 2,
@@ -96,27 +170,6 @@ class CompactRecordContent extends StatelessWidget {
                             ),
                           ),
                         ),
-                        if (members.length > 1) ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: ChekiColors.blue,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              '等${members.length}人',
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: ChekiColors.blueInk,
-                              ),
-                            ),
-                          ),
-                        ],
                       ],
                     ),
                   ),
@@ -196,9 +249,14 @@ class CompactRecordContent extends StatelessWidget {
                       )
                     : Row(
                         children: [
-                          Expanded(flex: 5, child: identity),
+                          Expanded(child: identity),
                           const SizedBox(width: 8),
-                          Expanded(flex: 5, child: details),
+                          ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: (constraints.maxWidth - 8) * 0.42,
+                            ),
+                            child: details,
+                          ),
                         ],
                       ),
               );

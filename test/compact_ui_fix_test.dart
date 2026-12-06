@@ -365,7 +365,8 @@ void main() {
         find.semantics.byLabel(RegExp('第一成员完整姓名.*第二成员.*背签.*1234567890')),
         findsOneWidget,
       );
-      expect(find.text('等2人'), findsOneWidget);
+      expect(find.text('等2人'), findsNothing);
+      expect(find.text('长团体名称 · 另一个团体'), findsOneWidget);
       expect(t.takeException(), isNull);
       await capture(t, 'record-large');
       semantics.dispose();
