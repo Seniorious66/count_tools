@@ -9,6 +9,7 @@ import 'identity_schema.dart';
 import 'identity_store.dart';
 import 'record_query.dart';
 import 'entry_store.dart';
+import 'event_schema.dart';
 import 'legacy_member_colors.dart';
 import 'record_cost.dart';
 
@@ -227,20 +228,36 @@ class RecordStore {
     ),
   );
   Future<RecordReadModel> readModel() async => (await database()).transaction(
-    (tx) async => RecordReadModel(
-      records: (await tx.query(
-        RecordSchema.records,
-        orderBy: 'created_at DESC,id',
-      )).map(StoredRecord.fromRow).where((r) => !r.information.isVoided),
-      groups: (await tx.query(
-        CatalogKind.group.table,
-      )).map(CatalogEntity.fromRow),
-      members: await readMembersWithLegacyColors(tx),
-      sizes: (await tx.query(
-        CatalogKind.size.table,
-      )).map(CatalogEntity.fromRow),
-      costs: await recordCostsIn(tx),
-    ),
+    (tx) async {
+      final hasGroupMeta = (await tx.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+        [LiveEventSchema.groupMeta],
+      )).isNotEmpty;
+      final shortNames = <String, String>{};
+      if (hasGroupMeta) {
+        for (final row in await tx.query(LiveEventSchema.groupMeta)) {
+          final sn = (row['short_name'] as String?)?.trim();
+          if (sn != null && sn.isNotEmpty) {
+            shortNames[row['group_id'] as String] = sn;
+          }
+        }
+      }
+      return RecordReadModel(
+        records: (await tx.query(
+          RecordSchema.records,
+          orderBy: 'created_at DESC,id',
+        )).map(StoredRecord.fromRow).where((r) => !r.information.isVoided),
+        groups: (await tx.query(
+          CatalogKind.group.table,
+        )).map(CatalogEntity.fromRow),
+        members: await readMembersWithLegacyColors(tx),
+        sizes: (await tx.query(
+          CatalogKind.size.table,
+        )).map(CatalogEntity.fromRow),
+        costs: await recordCostsIn(tx),
+        groupShortNames: shortNames,
+      );
+    },
   );
   Future<List<StoredRecord>> list() async => (await (await database()).query(
     RecordSchema.records,

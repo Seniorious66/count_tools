@@ -1,0 +1,1590 @@
+import 'dart:async';
+import 'dart:io';
+import 'package:flutter/material.dart';
+import '../data/event_store.dart';
+import '../data/poster_store.dart';
+import '../domain/live_event_contract.dart';
+import '../domain/record_contract.dart';
+import 'components.dart';
+import 'theme.dart';
+
+enum _EventFilter { all, attended, bought, interestedOnly }
+
+class LiveEventListPage extends StatefulWidget {
+  const LiveEventListPage({
+    required this.store,
+    this.posterStoreLoader,
+    super.key,
+  });
+
+  final LiveEventStore store;
+  final Future<PosterStore> Function()? posterStoreLoader;
+
+  @override
+  State<LiveEventListPage> createState() => _LiveEventListPageState();
+}
+
+class _LiveEventListPageState extends State<LiveEventListPage> {
+  late Future<List<LiveEvent>> _events;
+  PosterStore? _posters;
+  StreamSubscription<void>? _sub;
+  _EventFilter _filter = _EventFilter.all;
+  final _search = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _events = widget.store.listEvents();
+    _sub = LiveEventStore.changes.listen((_) {
+      if (mounted) _reload();
+    });
+    _initPosters();
+  }
+
+  Future<void> _initPosters() async {
+    try {
+      final loader = widget.posterStoreLoader ?? PosterStore.app;
+      final ps = await loader();
+      if (!mounted) return;
+      setState(() => _posters = ps);
+    } catch (_) {
+      // Ignore in isolated widget tests without platform path_provider.
+    }
+  }
+
+  void _reload() => setState(() {
+    _events = widget.store.listEvents();
+  });
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    _search.dispose();
+    super.dispose();
+  }
+
+  Future<void> _createEvent() async {
+    final created = await Navigator.of(context).push<LiveEvent>(
+      MaterialPageRoute(
+        builder: (_) => LiveEventEditPage(store: widget.store),
+      ),
+    );
+    if (mounted && created != null) {
+      await _openDetail(created.id);
+    }
+  }
+
+  Future<void> _openDetail(String eventId) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => LiveEventDetailPage(
+          store: widget.store,
+          eventId: eventId,
+          posterStore: _posters,
+        ),
+      ),
+    );
+  }
+
+  List<LiveEvent> _applyFilter(List<LiveEvent> all) {
+    final q = _search.text.trim().toLowerCase();
+    return all.where((ev) {
+      switch (_filter) {
+        case _EventFilter.all:
+          break;
+        case _EventFilter.attended:
+          if (!ev.attended) return false;
+          break;
+        case _EventFilter.bought:
+          if (!ev.ticketPurchased) return false;
+          break;
+        case _EventFilter.interestedOnly:
+          if (ev.ticketPurchased || ev.attended) return false;
+          break;
+      }
+      if (q.isEmpty) return true;
+      if (ev.title.toLowerCase().contains(q)) return true;
+      if ((ev.venue ?? '').toLowerCase().contains(q)) return true;
+      return ev.slots.any((s) => s.rawName.toLowerCase().contains(q));
+    }).toList();
+  }
+
+  String _formatMoney(double amount) =>
+      amount == amount.truncateToDouble()
+      ? amount.toInt().toString()
+      : amount.toStringAsFixed(2);
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<LiveEvent>>(
+      future: _events,
+      builder: (context, snap) {
+        if (snap.hasError) {
+          return Center(
+            child: TextButton(
+              onPressed: _reload,
+              child: const Text('偶活读取失败，点击重试'),
+            ),
+          );
+        }
+        if (!snap.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final all = snap.data!;
+        final attendedCount = all.where((e) => e.attended).length;
+        final boughtCount = all.where((e) => e.ticketPurchased).length;
+        final totalTicket = all
+            .where((e) => e.ticketPurchased)
+            .fold<double>(0, (sum, e) => sum + (e.ticketPriceNumber ?? 0));
+        final visible = _applyFilter(all);
+
+        return RefreshIndicator(
+          onRefresh: () async {
+            _reload();
+            await _events;
+          },
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            physics: const AlwaysScrollableScrollPhysics(),
+            children: [
+              // Split blue/pink overview matching home aesthetics
+              ClipRRect(
+                borderRadius: BorderRadius.circular(18),
+                child: IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        child: ColoredBox(
+                          color: ChekiColors.blue,
+                          child: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  '感兴趣 / 已入场',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: ChekiColors.blueInk,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  '${all.length} / $attendedCount 场',
+                                  style: const TextStyle(
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.w600,
+                                    color: ChekiColors.blueInk,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: ColoredBox(
+                          color: ChekiColors.pink,
+                          child: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  '门票总计',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: ChekiColors.pinkInk,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  '¥${_formatMoney(totalTicket)}',
+                                  style: const TextStyle(
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.w600,
+                                    color: ChekiColors.pinkInk,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  key: const ValueKey('event-create-button'),
+                  onPressed: _createEvent,
+                  icon: const Icon(Icons.add),
+                  label: const Text('新建偶活'),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  ChoiceChip(
+                    label: Text('全部 (${all.length})'),
+                    selected: _filter == _EventFilter.all,
+                    onSelected: (_) => setState(() => _filter = _EventFilter.all),
+                  ),
+                  ChoiceChip(
+                    label: Text('已入场 ($attendedCount)'),
+                    selected: _filter == _EventFilter.attended,
+                    onSelected: (_) =>
+                        setState(() => _filter = _EventFilter.attended),
+                  ),
+                  ChoiceChip(
+                    label: Text('已买票 ($boughtCount)'),
+                    selected: _filter == _EventFilter.bought,
+                    onSelected: (_) =>
+                        setState(() => _filter = _EventFilter.bought),
+                  ),
+                  ChoiceChip(
+                    label: const Text('仅感兴趣'),
+                    selected: _filter == _EventFilter.interestedOnly,
+                    onSelected: (_) =>
+                        setState(() => _filter = _EventFilter.interestedOnly),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                key: const ValueKey('event-search'),
+                controller: _search,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  hintText: '搜活动、场地或演出团…',
+                  prefixIcon: const Icon(Icons.search, size: 20),
+                  isDense: true,
+                  suffixIcon: _search.text.isEmpty
+                      ? null
+                      : IconButton(
+                          onPressed: () {
+                            _search.clear();
+                            setState(() {});
+                          },
+                          icon: const Icon(Icons.clear, size: 18),
+                        ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (visible.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 32),
+                  child: Center(
+                    child: Text(
+                      all.isEmpty ? '还没有偶活记录，点击上方新建' : '没有匹配的偶活场次',
+                      style: const TextStyle(color: ChekiColors.muted),
+                    ),
+                  ),
+                )
+              else
+                for (final ev in visible)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: _EventListCard(
+                      event: ev,
+                      posterFile: _posters?.resolveRelative(
+                        ev.posterThumbPath ?? ev.posterOriginalPath,
+                      ),
+                      onTap: () => _openDetail(ev.id),
+                    ),
+                  ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _EventListCard extends StatelessWidget {
+  const _EventListCard({
+    required this.event,
+    required this.onTap,
+    this.posterFile,
+  });
+
+  final LiveEvent event;
+  final File? posterFile;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasFile = posterFile != null && posterFile!.existsSync();
+    return ChekiCard(
+      padding: const EdgeInsets.all(12),
+      child: InkWell(
+        key: ValueKey('event-card-${event.id}'),
+        onTap: onTap,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: hasFile
+                  ? Image.file(
+                      posterFile!,
+                      width: 56,
+                      height: 76,
+                      fit: BoxFit.cover,
+                    )
+                  : Container(
+                      width: 56,
+                      height: 76,
+                      color: ChekiColors.blue,
+                      alignment: Alignment.center,
+                      child: const Icon(
+                        Icons.event_note_outlined,
+                        color: ChekiColors.blueInk,
+                      ),
+                    ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          event.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: ChekiColors.ink,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        event.ticketPurchased
+                            ? (event.ticketPriceRaw != null
+                                  ? '¥${event.ticketPriceRaw}'
+                                  : '已买票')
+                            : '未购票',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: event.ticketPurchased
+                              ? ChekiColors.pinkInk
+                              : ChekiColors.muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    [
+                      if (event.occurredOn != null) event.occurredOn!,
+                      if (event.venue != null && event.venue!.isNotEmpty)
+                        event.venue!,
+                    ].join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: ChekiColors.muted,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      if (event.attended)
+                        _tag('已入场', ChekiColors.successSurface, ChekiColors.success),
+                      if (event.ticketPurchased)
+                        _tag('已买票', ChekiColors.pink, ChekiColors.pinkInk)
+                      else
+                        _tag('感兴趣', ChekiColors.warningSurface, ChekiColors.warning),
+                      if (event.groupCount > 0)
+                        _tag('${event.groupCount} 团', ChekiColors.background, ChekiColors.muted),
+                      if (event.isOvernight)
+                        _tag('彻夜', ChekiColors.pink, ChekiColors.pinkInk),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _tag(String label, Color bg, Color fg) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+    decoration: BoxDecoration(
+      color: bg,
+      borderRadius: BorderRadius.circular(6),
+    ),
+    child: Text(
+      label,
+      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: fg),
+    ),
+  );
+}
+
+class LiveEventDetailPage extends StatefulWidget {
+  const LiveEventDetailPage({
+    required this.store,
+    required this.eventId,
+    this.posterStore,
+    super.key,
+  });
+
+  final LiveEventStore store;
+  final String eventId;
+  final PosterStore? posterStore;
+
+  @override
+  State<LiveEventDetailPage> createState() => _LiveEventDetailPageState();
+}
+
+class _LiveEventDetailPageState extends State<LiveEventDetailPage> {
+  late Future<LiveEvent?> _future;
+  StreamSubscription<void>? _sub;
+  bool _starredOnly = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = widget.store.getEvent(widget.eventId);
+    _sub = LiveEventStore.changes.listen((_) {
+      if (mounted) _reload();
+    });
+  }
+
+  void _reload() => setState(() {
+    _future = widget.store.getEvent(widget.eventId);
+  });
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _editMeta(LiveEvent ev) async {
+    await Navigator.of(context).push<LiveEvent>(
+      MaterialPageRoute(
+        builder: (_) => LiveEventEditPage(store: widget.store, original: ev),
+      ),
+    );
+  }
+
+  Future<void> _editTicketPrice(LiveEvent ev) async {
+    final ctrl = TextEditingController(text: ev.ticketPriceRaw ?? '');
+    final result = await showDialog<String?>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('票价'),
+        content: TextField(
+          key: const ValueKey('event-price-input'),
+          controller: ctrl,
+          autofocus: true,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: const InputDecoration(prefixText: '¥ ', hintText: '留空清空'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('确定'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (result == null || !mounted) return;
+    try {
+      if (result.isEmpty) {
+        await widget.store.updateEventStatus(ev.id, clearTicketPrice: true);
+      } else {
+        await widget.store.updateEventStatus(
+          ev.id,
+          ticketPurchased: true,
+          ticketPriceRaw: validateDecimalAmount(result),
+        );
+      }
+    } on FormatException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.message)),
+        );
+      }
+    }
+  }
+
+  Future<void> _editSlot(LiveEvent ev, {int? index}) async {
+    final existing = index == null ? null : ev.slots[index];
+    final nameCtrl = TextEditingController(text: existing?.rawName ?? '');
+    final liveStartCtrl = TextEditingController(
+      text: existing?.liveStartMin == null
+          ? ''
+          : formatExtendedMinutes(existing!.liveStartMin!),
+    );
+    final liveEndCtrl = TextEditingController(
+      text: existing?.liveEndMin == null
+          ? ''
+          : formatExtendedMinutes(existing!.liveEndMin!),
+    );
+    final meetStartCtrl = TextEditingController(
+      text: existing?.meetStartMin == null
+          ? ''
+          : formatExtendedMinutes(existing!.meetStartMin!),
+    );
+    final meetEndCtrl = TextEditingController(
+      text: existing?.meetEndMin == null
+          ? ''
+          : formatExtendedMinutes(existing!.meetEndMin!),
+    );
+    var starred = existing?.starred ?? false;
+    var isInterlude = existing?.isInterlude ?? false;
+    String? errorText;
+
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text(existing == null ? '新增时段' : '编辑时段'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  key: const ValueKey('slot-name-input'),
+                  controller: nameCtrl,
+                  autofocus: true,
+                  decoration: InputDecoration(
+                    labelText: '团体 / 环节名称',
+                    errorText: errorText,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const ValueKey('slot-live-start'),
+                        controller: liveStartCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Live 开始',
+                          hintText: '12:00 / 25:30',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        key: const ValueKey('slot-live-end'),
+                        controller: liveEndCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Live 结束',
+                          hintText: '12:25 / 26:00',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: meetStartCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Meet 开始（可选）',
+                          hintText: '12:40',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: meetEndCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Meet 结束（可选）',
+                          hintText: '14:10',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: CheckboxListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        value: starred,
+                        title: const Text('关注团', style: TextStyle(fontSize: 13)),
+                        onChanged: (v) => setLocal(() => starred = v ?? false),
+                      ),
+                    ),
+                    Expanded(
+                      child: CheckboxListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        value: isInterlude,
+                        title: const Text('过场环节', style: TextStyle(fontSize: 13)),
+                        onChanged: (v) =>
+                            setLocal(() => isInterlude = v ?? false),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            if (existing != null)
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, 'delete'),
+                style: TextButton.styleFrom(
+                  foregroundColor: ChekiColors.danger,
+                ),
+                child: const Text('删除'),
+              ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (nameCtrl.text.trim().isEmpty) {
+                  setLocal(() => errorText = '请输入名称');
+                  return;
+                }
+                for (final pair in [
+                  (liveStartCtrl.text, 'Live 开始'),
+                  (liveEndCtrl.text, 'Live 结束'),
+                  (meetStartCtrl.text, 'Meet 开始'),
+                  (meetEndCtrl.text, 'Meet 结束'),
+                ]) {
+                  if (pair.$1.trim().isNotEmpty &&
+                      parseExtendedMinutes(pair.$1) == null) {
+                    setLocal(
+                      () => errorText = '${pair.$2}格式须为 HH:MM（如 25:30）',
+                    );
+                    return;
+                  }
+                }
+                Navigator.pop(ctx, 'save');
+              },
+              child: const Text('保存'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (action == null || !mounted) {
+      nameCtrl.dispose();
+      liveStartCtrl.dispose();
+      liveEndCtrl.dispose();
+      meetStartCtrl.dispose();
+      meetEndCtrl.dispose();
+      return;
+    }
+
+    final drafts = [
+      for (final s in ev.slots)
+        LiveEventSlotDraft(
+          id: s.id,
+          rawName: s.rawName,
+          kind: s.kind,
+          groupId: s.groupId,
+          liveStartMin: s.liveStartMin,
+          liveEndMin: s.liveEndMin,
+          meetStartMin: s.meetStartMin,
+          meetEndMin: s.meetEndMin,
+          starred: s.starred,
+        ),
+    ];
+
+    if (action == 'delete' && index != null) {
+      drafts.removeAt(index);
+    } else if (action == 'save') {
+      final updated = LiveEventSlotDraft(
+        id: existing?.id,
+        rawName: nameCtrl.text.trim(),
+        kind: isInterlude
+            ? LiveEventSlotKind.interlude
+            : LiveEventSlotKind.group,
+        groupId: isInterlude ? null : existing?.groupId,
+        liveStartMin: parseExtendedMinutes(liveStartCtrl.text),
+        liveEndMin: parseExtendedMinutes(liveEndCtrl.text),
+        meetStartMin: parseExtendedMinutes(meetStartCtrl.text),
+        meetEndMin: parseExtendedMinutes(meetEndCtrl.text),
+        starred: starred,
+      );
+      if (index == null) {
+        drafts.add(updated);
+      } else {
+        drafts[index] = updated;
+      }
+    }
+
+    nameCtrl.dispose();
+    liveStartCtrl.dispose();
+    liveEndCtrl.dispose();
+    meetStartCtrl.dispose();
+    meetEndCtrl.dispose();
+
+    await widget.store.saveEvent(
+      LiveEventDraft(
+        title: ev.title,
+        occurredOn: ev.occurredOn,
+        venue: ev.venue,
+        openTime: ev.openTime,
+        startTime: ev.startTime,
+        posterThumbPath: ev.posterThumbPath,
+        posterOriginalPath: ev.posterOriginalPath,
+        posterRemoteRef: ev.posterRemoteRef,
+        posterArchivedAt: ev.posterArchivedAt,
+        interested: ev.interested,
+        ticketPurchased: ev.ticketPurchased,
+        ticketPriceRaw: ev.ticketPriceRaw,
+        attended: ev.attended,
+        parseModelLabel: ev.parseModelLabel,
+        note: ev.note,
+        slots: drafts,
+      ),
+      eventId: ev.id,
+      autoCreateGroups: true,
+      action: 'update',
+    );
+  }
+
+  Future<void> _deleteEvent(LiveEvent ev) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除这场偶活？'),
+        content: Text('将删除「${ev.title}」及其时段，未被引用的自动建团会一并停用清理。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('保留'),
+          ),
+          TextButton(
+            key: const ValueKey('confirm-delete-event'),
+            onPressed: () => Navigator.pop(ctx, true),
+            style: TextButton.styleFrom(foregroundColor: ChekiColors.danger),
+            child: const Text('确认删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await widget.posterStore?.deleteEventPosters(
+      ev.posterThumbPath,
+      ev.posterOriginalPath,
+    );
+    await widget.store.deleteEvent(ev.id);
+    if (mounted) Navigator.pop(context);
+  }
+
+  void _openPosterViewer(LiveEvent ev) {
+    final orig = widget.posterStore?.resolveRelative(ev.posterOriginalPath);
+    final thumb = widget.posterStore?.resolveRelative(ev.posterThumbPath);
+    final file = (orig != null && orig.existsSync())
+        ? orig
+        : (thumb != null && thumb.existsSync() ? thumb : null);
+    if (file == null) return;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          backgroundColor: Colors.black,
+          appBar: AppBar(
+            backgroundColor: Colors.black,
+            foregroundColor: Colors.white,
+            title: Text(ev.title, style: const TextStyle(color: Colors.white)),
+          ),
+          body: Center(
+            child: InteractiveViewer(
+              minScale: 0.5,
+              maxScale: 5,
+              child: Image.file(file),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<LiveEvent?>(
+      future: _future,
+      builder: (context, snap) {
+        if (!snap.hasData) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('偶活详情')),
+            body: snap.hasError
+                ? Center(
+                    child: TextButton(
+                      onPressed: _reload,
+                      child: const Text('读取失败，重试'),
+                    ),
+                  )
+                : const Center(child: CircularProgressIndicator()),
+          );
+        }
+        final ev = snap.data;
+        if (ev == null) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('偶活详情')),
+            body: const Center(child: Text('偶活不存在或已删除')),
+          );
+        }
+
+        final visibleSlots = [
+          for (var i = 0; i < ev.slots.length; i++)
+            if (!_starredOnly || ev.slots[i].starred) (i, ev.slots[i]),
+        ];
+        final thumbFile = widget.posterStore?.resolveRelative(
+          ev.posterThumbPath ?? ev.posterOriginalPath,
+        );
+        final hasPoster = thumbFile != null && thumbFile.existsSync();
+
+        return Scaffold(
+          appBar: AppBar(
+            title: Text(ev.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+            actions: [
+              IconButton(
+                tooltip: '编辑偶活',
+                onPressed: () => _editMeta(ev),
+                icon: const Icon(Icons.edit_outlined),
+              ),
+              IconButton(
+                tooltip: '删除偶活',
+                onPressed: () => _deleteEvent(ev),
+                icon: const Icon(Icons.delete_outline),
+              ),
+            ],
+          ),
+          body: SafeArea(
+            top: false,
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                ChekiCard(
+                  padding: const EdgeInsets.all(14),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (hasPoster) ...[
+                        GestureDetector(
+                          onTap: () => _openPosterViewer(ev),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: Image.file(
+                              thumbFile,
+                              width: 70,
+                              height: 96,
+                              fit: BoxFit.cover,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                      ],
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              ev.title,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                                color: ChekiColors.ink,
+                              ),
+                            ),
+                            if (ev.occurredOn != null) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                ev.occurredOn!,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: ChekiColors.muted,
+                                ),
+                              ),
+                            ],
+                            if (ev.openTime != null || ev.startTime != null) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                [
+                                  if (ev.openTime != null)
+                                    'OPEN ${ev.openTime}',
+                                  if (ev.startTime != null)
+                                    'START ${ev.startTime}',
+                                ].join(' · '),
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: ChekiColors.muted,
+                                ),
+                              ),
+                            ],
+                            if (ev.venue != null && ev.venue!.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                ev.venue!,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: ChekiColors.muted,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                ChekiCard(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        '参活与购票状态',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: ChekiColors.ink,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilterChip(
+                            key: const ValueKey('event-toggle-bought'),
+                            label: const Text('已买票'),
+                            selected: ev.ticketPurchased,
+                            onSelected: (v) => widget.store.updateEventStatus(
+                              ev.id,
+                              ticketPurchased: v,
+                            ),
+                          ),
+                          FilterChip(
+                            key: const ValueKey('event-toggle-attended'),
+                            label: const Text('已入场'),
+                            selected: ev.attended,
+                            onSelected: (v) => widget.store.updateEventStatus(
+                              ev.id,
+                              attended: v,
+                              ticketPurchased: v ? true : ev.ticketPurchased,
+                            ),
+                          ),
+                          ActionChip(
+                            key: const ValueKey('event-ticket-price'),
+                            backgroundColor: ChekiColors.pink,
+                            label: Text(
+                              ev.ticketPriceRaw != null
+                                  ? '票价 ¥${ev.ticketPriceRaw}'
+                                  : '票价',
+                              style: const TextStyle(
+                                color: ChekiColors.pinkInk,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            onPressed: () => _editTicketPrice(ev),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    ChoiceChip(
+                      label: Text('全部 (${ev.slots.length})'),
+                      selected: !_starredOnly,
+                      onSelected: (_) => setState(() => _starredOnly = false),
+                    ),
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      key: const ValueKey('event-starred-filter'),
+                      label: Text('关注团 (${ev.starredCount})'),
+                      selected: _starredOnly,
+                      onSelected: (_) => setState(() => _starredOnly = true),
+                    ),
+                    const Spacer(),
+                    TextButton.icon(
+                      key: const ValueKey('event-add-slot'),
+                      onPressed: () => _editSlot(ev),
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('时段'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                ChekiCard(
+                  padding: EdgeInsets.zero,
+                  child: visibleSlots.isEmpty
+                      ? const Padding(
+                          padding: EdgeInsets.all(20),
+                          child: Center(
+                            child: Text(
+                              '暂无时段',
+                              style: TextStyle(color: ChekiColors.muted),
+                            ),
+                          ),
+                        )
+                      : Column(
+                          children: [
+                            for (var k = 0; k < visibleSlots.length; k++) ...[
+                              if (k > 0)
+                                const Divider(
+                                  height: 1,
+                                  color: ChekiColors.line,
+                                ),
+                              _SlotRow(
+                                slot: visibleSlots[k].$2,
+                                showMeetLayout: ev.hasMeetSlots,
+                                onTap: () => _editSlot(
+                                  ev,
+                                  index: visibleSlots[k].$1,
+                                ),
+                                onToggleStar: visibleSlots[k].$2.isInterlude
+                                    ? null
+                                    : () => widget.store.toggleSlotStar(
+                                        ev.id,
+                                        visibleSlots[k].$2.id,
+                                        !visibleSlots[k].$2.starred,
+                                      ),
+                              ),
+                            ],
+                          ],
+                        ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _SlotRow extends StatelessWidget {
+  const _SlotRow({
+    required this.slot,
+    required this.showMeetLayout,
+    required this.onTap,
+    this.onToggleStar,
+  });
+
+  final LiveEventSlot slot;
+  final bool showMeetLayout;
+  final VoidCallback onTap;
+  final VoidCallback? onToggleStar;
+
+  @override
+  Widget build(BuildContext context) {
+    final liveRange = formatExtendedRange(slot.liveStartMin, slot.liveEndMin);
+    final meetRange = formatExtendedRange(slot.meetStartMin, slot.meetEndMin);
+    final timeColor = slot.isOver24h
+        ? ChekiColors.pinkInk
+        : ChekiColors.blueInk;
+
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        color: slot.isInterlude ? ChekiColors.background : Colors.transparent,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: showMeetLayout
+            ? Row(
+                children: [
+                  if (onToggleStar != null)
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
+                      onPressed: onToggleStar,
+                      icon: Icon(
+                        slot.starred ? Icons.star : Icons.star_border,
+                        size: 20,
+                        color: slot.starred
+                            ? Colors.amber.shade600
+                            : ChekiColors.inputBorder,
+                      ),
+                    )
+                  else
+                    const SizedBox(width: 32),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          slot.rawName,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: slot.isInterlude
+                                ? FontWeight.w400
+                                : FontWeight.w600,
+                            color: slot.isInterlude
+                                ? ChekiColors.muted
+                                : ChekiColors.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            if (liveRange.isNotEmpty)
+                              _slotChip(
+                                'Live $liveRange',
+                                ChekiColors.blue,
+                                timeColor,
+                              ),
+                            if (meetRange.isNotEmpty)
+                              _slotChip(
+                                'Meet $meetRange',
+                                ChekiColors.pink,
+                                ChekiColors.pinkInk,
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              )
+            : Row(
+                children: [
+                  SizedBox(
+                    width: 90,
+                    child: Text(
+                      liveRange,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        color: timeColor,
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: Text(
+                      slot.rawName,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: slot.isInterlude
+                            ? FontWeight.w400
+                            : FontWeight.w600,
+                        color: slot.isInterlude
+                            ? ChekiColors.muted
+                            : ChekiColors.ink,
+                      ),
+                    ),
+                  ),
+                  if (onToggleStar != null)
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
+                      onPressed: onToggleStar,
+                      icon: Icon(
+                        slot.starred ? Icons.star : Icons.star_border,
+                        size: 20,
+                        color: slot.starred
+                            ? Colors.amber.shade600
+                            : ChekiColors.inputBorder,
+                      ),
+                    ),
+                ],
+              ),
+      ),
+    );
+  }
+
+  Widget _slotChip(String text, Color bg, Color fg) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+    decoration: BoxDecoration(
+      color: bg,
+      borderRadius: BorderRadius.circular(6),
+    ),
+    child: Text(
+      text,
+      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: fg),
+    ),
+  );
+}
+
+class LiveEventEditPage extends StatefulWidget {
+  const LiveEventEditPage({required this.store, this.original, super.key});
+
+  final LiveEventStore store;
+  final LiveEvent? original;
+
+  @override
+  State<LiveEventEditPage> createState() => _LiveEventEditPageState();
+}
+
+class _LiveEventEditPageState extends State<LiveEventEditPage> {
+  late final _title = TextEditingController(text: widget.original?.title ?? '');
+  late final _date = TextEditingController(
+    text:
+        widget.original?.occurredOn ??
+        OccurredOn.shanghaiDay(widget.store.clock()).value,
+  );
+  late final _venue = TextEditingController(text: widget.original?.venue ?? '');
+  late final _open = TextEditingController(
+    text: widget.original?.openTime ?? '',
+  );
+  late final _start = TextEditingController(
+    text: widget.original?.startTime ?? '',
+  );
+  late final _price = TextEditingController(
+    text: widget.original?.ticketPriceRaw ?? '',
+  );
+  late final _note = TextEditingController(text: widget.original?.note ?? '');
+  late bool _bought = widget.original?.ticketPurchased ?? false;
+  late bool _attended = widget.original?.attended ?? false;
+  String? _error;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    for (final c in [_title, _date, _venue, _open, _start, _price, _note]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final title = _title.text.trim();
+    if (title.isEmpty) {
+      setState(() => _error = '请输入活动名称');
+      return;
+    }
+    final date = _date.text.trim();
+    if (date.isNotEmpty) {
+      try {
+        OccurredOn.parse(date);
+      } catch (_) {
+        setState(() => _error = '日期格式须为 YYYY-MM-DD');
+        return;
+      }
+    }
+    final price = _price.text.trim();
+    if (price.isNotEmpty) {
+      try {
+        validateDecimalAmount(price);
+      } on FormatException catch (e) {
+        setState(() => _error = e.message);
+        return;
+      }
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final ev = widget.original;
+      final saved = await widget.store.saveEvent(
+        LiveEventDraft(
+          title: title,
+          occurredOn: date.isEmpty ? null : date,
+          venue: _venue.text,
+          openTime: _open.text,
+          startTime: _start.text,
+          ticketPurchased: _bought || price.isNotEmpty,
+          ticketPriceRaw: price.isEmpty ? null : price,
+          attended: _attended,
+          note: _note.text,
+          slots: [
+            for (final s in ev?.slots ?? const <LiveEventSlot>[])
+              LiveEventSlotDraft(
+                id: s.id,
+                rawName: s.rawName,
+                kind: s.kind,
+                groupId: s.groupId,
+                liveStartMin: s.liveStartMin,
+                liveEndMin: s.liveEndMin,
+                meetStartMin: s.meetStartMin,
+                meetEndMin: s.meetEndMin,
+                starred: s.starred,
+              ),
+          ],
+        ),
+        eventId: ev?.id,
+        autoCreateGroups: false,
+        action: ev == null ? 'create' : 'update',
+      );
+      if (mounted) Navigator.pop(context, saved);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = '保存失败，请重试';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.original == null ? '新建偶活' : '编辑偶活')),
+      body: SafeArea(
+        top: false,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            TextField(
+              key: const ValueKey('event-title-input'),
+              controller: _title,
+              decoration: InputDecoration(
+                labelText: '活动名称',
+                errorText: _error,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const ValueKey('event-date-input'),
+              controller: _date,
+              decoration: const InputDecoration(
+                labelText: '起始日期',
+                hintText: 'YYYY-MM-DD',
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const ValueKey('event-venue-input'),
+              controller: _venue,
+              decoration: const InputDecoration(labelText: '场地'),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _open,
+                    decoration: const InputDecoration(
+                      labelText: 'OPEN',
+                      hintText: '11:45',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: TextField(
+                    controller: _start,
+                    decoration: const InputDecoration(
+                      labelText: 'START',
+                      hintText: '12:00',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const ValueKey('event-edit-price'),
+              controller: _price,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: '票价（元）',
+                prefixText: '¥ ',
+              ),
+            ),
+            const SizedBox(height: 8),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _bought,
+              title: const Text('已买票'),
+              onChanged: (v) => setState(() => _bought = v),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _attended,
+              title: const Text('已入场'),
+              onChanged: (v) => setState(() {
+                _attended = v;
+                if (v) _bought = true;
+              }),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _note,
+              minLines: 1,
+              maxLines: 3,
+              decoration: const InputDecoration(labelText: '备注'),
+            ),
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                key: const ValueKey('event-save-button'),
+                onPressed: _saving ? null : _save,
+                child: Text(_saving ? '正在保存…' : '保存'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Settings card for local poster retention & manual original-image cleanup.
+class PosterStorageCard extends StatefulWidget {
+  const PosterStorageCard({
+    required this.eventStore,
+    this.posterStoreLoader,
+    super.key,
+  });
+
+  final LiveEventStore eventStore;
+  final Future<PosterStore> Function()? posterStoreLoader;
+
+  @override
+  State<PosterStorageCard> createState() => _PosterStorageCardState();
+}
+
+class _PosterStorageCardState extends State<PosterStorageCard> {
+  PosterRetentionPolicy _policy = PosterRetentionPolicy.days90;
+  PosterStorageSummary? _summary;
+  PosterStore? _posters;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final ps = await (widget.posterStoreLoader ?? PosterStore.app)();
+      final policy = await ps.readRetentionPolicy();
+      final sum = await ps.summary();
+      if (!mounted) return;
+      setState(() {
+        _posters = ps;
+        _policy = policy;
+        _summary = sum;
+      });
+    } catch (_) {
+      // Graceful fallback when path_provider is unavailable in unit tests.
+    }
+  }
+
+  Future<void> _setPolicy(PosterRetentionPolicy next) async {
+    final ps = _posters;
+    if (ps == null) return;
+    await ps.writeRetentionPolicy(next);
+    if (!mounted) return;
+    setState(() => _policy = next);
+  }
+
+  Future<void> _purgeNow() async {
+    final ps = _posters;
+    if (ps == null || _busy) return;
+    setState(() => _busy = true);
+    try {
+      final removed = await ps.purgeAllOriginals(widget.eventStore);
+      final sum = await ps.summary();
+      if (!mounted) return;
+      setState(() {
+        _summary = sum;
+        _busy = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            removed == 0 ? '当前没有可清理的本地原图' : '已清理 $removed 张本地原图（缩略图与时间表已保留）',
+          ),
+        ),
+      );
+    } catch (_) {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = _summary;
+    return ChekiCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            '偶活海报存储与清理',
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: ChekiColors.ink,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            s == null
+                ? '读取存储占用中…'
+                : '缩略图 ${s.thumbCount} 张 (${s.thumbSizeLabel}) · 原图 ${s.originalCount} 张 (${s.originalSizeLabel})',
+            style: const TextStyle(fontSize: 13, color: ChekiColors.muted),
+          ),
+          const SizedBox(height: 10),
+          DropdownButtonFormField<PosterRetentionPolicy>(
+            key: const ValueKey('poster-retention-dropdown'),
+            initialValue: _policy,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: '自动清理原图周期',
+              isDense: true,
+            ),
+            items: [
+              for (final p in PosterRetentionPolicy.values)
+                DropdownMenuItem(value: p, child: Text(p.label)),
+            ],
+            onChanged: (v) {
+              if (v != null) _setPolicy(v);
+            },
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton(
+            key: const ValueKey('poster-purge-now'),
+            onPressed: _busy ? null : _purgeNow,
+            child: Text(_busy ? '正在清理…' : '立即清理本地原图缓存'),
+          ),
+        ],
+      ),
+    );
+  }
+}

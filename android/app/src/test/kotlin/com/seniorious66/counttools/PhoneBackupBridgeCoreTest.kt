@@ -276,17 +276,18 @@ object PhoneBackupBridgeCoreTest {
                     )
                 }
 
-                // Validator rejection (e.g. schema version > 9 or quick_check fail)
-                val validZip = File(root, "schema10.zip")
-                makeZip(validZip, mapOf("app_flutter/user_database.db" to makeFakeSqliteBytes("v10")))
+                // Validator rejection (e.g. schema version > 10 or quick_check fail)
+                val validZip = File(root, "schema11.zip")
+                makeZip(validZip, mapOf("app_flutter/user_database.db" to makeFakeSqliteBytes("v11")))
                 expectThrows(IllegalArgumentException::class.java, "db validator reject") {
                     PhoneBackupBridgeCore.restoreFromZip(
                         zipFile = validZip,
                         flutterDir = liveFlutter,
                         prefsFile = livePrefs,
-                        dbValidator = { throw IllegalArgumentException("Unsupported schema version: 10") },
+                        dbValidator = { throw IllegalArgumentException("Unsupported schema version: 11") },
                     )
                 }
+                check(PhoneBackupBridgeCore.MAX_SCHEMA_VERSION == 10, "bridge accepts up to schema 10")
                 check(File(liveFlutter, "user_database.db").readBytes().contentEquals(origDb), "orig db intact after validator reject")
             }
         }

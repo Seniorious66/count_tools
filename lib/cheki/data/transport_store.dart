@@ -9,6 +9,7 @@ import 'backup_store.dart';
 import 'catalog_contract.dart';
 import 'catalog_store.dart';
 import 'catalog_schema.dart';
+import 'event_schema.dart';
 import 'transport_codec.dart';
 
 enum TransportMode { transactions, snapshot }
@@ -298,8 +299,30 @@ seed.chekibackup 是格式/原始档案/设置附件载体，不要删除或修�
       );
       late List<Map<String, Object?>> expected;
       final sourceSequence = <String, int>{};
+      final manifestSchema = manifest['schema'] as int;
+      const schema10Tables = {
+        LiveEventSchema.events,
+        LiveEventSchema.slots,
+        LiveEventSchema.revisions,
+        LiveEventSchema.groupMeta,
+      };
+      List<Map<String, Object?>> filterForManifest(
+        List<Map<String, Object?>> schemaList,
+      ) {
+        if (manifestSchema >= 10) return schemaList;
+        final kept = schemaList
+            .where((t) => !schema10Tables.contains(t['name']))
+            .toList();
+        return [
+          for (var i = 0; i < kept.length; i++)
+            {
+              ...kept[i],
+              'file': 'tables/${i.toString().padLeft(3, '0')}.csv',
+            },
+        ];
+      }
       try {
-        expected = await _schema(sourceDb);
+        expected = filterForManifest(await _schema(sourceDb));
         for (final row in await sourceDb.query('sqlite_sequence')) {
           sourceSequence[row['name'] as String] = row['seq'] as int;
         }
@@ -373,7 +396,7 @@ seed.chekibackup 是格式/原始档案/设置附件载体，不要删除或修�
       var added = 0, unchanged = 0;
       final counts = <String, int>{};
       try {
-        final targetSchema = await _schema(db);
+        final targetSchema = filterForManifest(await _schema(db));
         if (jsonEncode(targetSchema) != jsonEncode(expected)) {
           throw const FormatException('当前账本表结构不同，禁止追加或丢弃未知表');
         }
@@ -477,6 +500,20 @@ seed.chekibackup 是格式/原始档案/设置附件载体，不要删除或修�
               'migration': StorageSchema.migrations[9],
             }, conflictAlgorithm: ConflictAlgorithm.ignore);
             await tx.execute('PRAGMA user_version=9');
+          }
+          if ((manifest['schema'] as int) < 10) {
+            final hasEvents = (await tx.rawQuery(
+              "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+              [LiveEventSchema.events],
+            )).isNotEmpty;
+            if (!hasEvents) {
+              await LiveEventSchema.create(tx);
+            }
+            await tx.insert(StorageSchema.migrationTable, {
+              'version': 10,
+              'migration': StorageSchema.migrations[10],
+            }, conflictAlgorithm: ConflictAlgorithm.ignore);
+            await tx.execute('PRAGMA user_version=10');
           }
           await StorageSchema.validate(tx, StorageSchema.version);
         });

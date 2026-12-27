@@ -395,12 +395,12 @@ void main() {
         findsOneWidget,
       );
 
-      // 3. Cross-group multi-member truncates each distinct group to first 5 chars, keeps all 4 color dots & full Semantics.
+      // 3. Cross-group multi-member formats each distinct group with 3-letter auto abbreviation, keeps all 4 color dots & full Semantics.
       final crossCard = find.byKey(const ValueKey('card-cross-group'));
       expect(
         find.descendant(
           of: crossCard,
-          matching: find.text('yemeu · 晨星 · Astor'),
+          matching: find.text('YMT · 晨星 · AST'),
         ),
         findsOneWidget,
       );

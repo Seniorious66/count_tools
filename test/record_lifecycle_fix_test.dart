@@ -121,7 +121,11 @@ void main() {
       await DatabaseHelper().close();
       final path = '${f.root.path}/user_database.db';
       final db = await openDatabase(path, singleInstance: false);
-      await db.delete(StorageSchema.migrationTable, where: 'version=9');
+      await db.execute('DROP TABLE IF EXISTS cheki_event_slots');
+      await db.execute('DROP TABLE IF EXISTS cheki_event_revisions');
+      await db.execute('DROP TABLE IF EXISTS cheki_group_meta');
+      await db.execute('DROP TABLE IF EXISTS cheki_events');
+      await db.delete(StorageSchema.migrationTable, where: 'version>=9');
       await db.setVersion(8);
       await db.close();
       final before = await state(f.root);
@@ -143,13 +147,31 @@ void main() {
       expect(await state(f.root), before);
       files['seed.chekibackup'] = await backups.snapshot();
       manifest['schema'] = 8;
-      final descriptor = (manifest['tables'] as List).cast<Map>().singleWhere(
+      const schema10Tables = {
+        'cheki_events',
+        'cheki_event_slots',
+        'cheki_event_revisions',
+        'cheki_group_meta',
+      };
+      final tableList = (manifest['tables'] as List).cast<Map>();
+      final oldCsvByName = <String, Uint8List>{
+        for (final t in tableList) t['name'] as String: files.remove(t['file'])!,
+      };
+      tableList.removeWhere((t) => schema10Tables.contains(t['name']));
+      for (var i = 0; i < tableList.length; i++) {
+        final newFile = 'tables/${i.toString().padLeft(3, '0')}.csv';
+        tableList[i]['file'] = newFile;
+        files[newFile] = oldCsvByName[tableList[i]['name'] as String]!;
+      }
+      final descriptor = tableList.singleWhere(
         (t) => t['name'] == StorageSchema.migrationTable,
       );
       final csvName = descriptor['file'] as String;
       final rows = TransportCsv.decode(utf8.decode(files[csvName]!));
       final versionColumn = rows.first.indexOf('version');
-      rows.removeWhere((r) => r[versionColumn] == '9');
+      rows.removeWhere(
+        (r) => r[versionColumn] == '9' || r[versionColumn] == '10',
+      );
       files[csvName] = Uint8List.fromList(
         utf8.encode(TransportCsv.encode(rows)),
       );
@@ -158,7 +180,7 @@ void main() {
       );
       // Main upgrade preserves every preexisting table value and raw record.
       final upgraded = await f.records.database();
-      expect(await upgraded.getVersion(), 9);
+      expect(await upgraded.getVersion(), StorageSchema.version);
       final after = await state(f.root);
       for (final table in before.keys.where(
         (k) => k != StorageSchema.migrationTable,
@@ -202,13 +224,13 @@ sys.path.insert(0,sys.argv[1])
 import recovery
 source=Path(sys.argv[2]).resolve(strict=True)
 before=recovery.database_audit(source)
-assert before['version']==9
+assert before['version']==10
 with tempfile.TemporaryDirectory(prefix='cheki-r8-python-') as work:
  p=Path(work);inputs=p/'inputs';inputs.mkdir();prefs=inputs/'preferences.json';prefs.write_text('{"raw":"001"}',encoding='utf-8')
  recovery.snapshot(source,prefs,p/'bundle',[])
  recovery.init_root(p/'restored');recovery.restore(p/'bundle',p/'restored')
  assert recovery.database_audit(p/'restored/current/database.sqlite')==before
-print('schema9 full audit restore passed')
+print('schema10 full audit restore passed')
 ''',
             '$repo/scripts',
             '${f.root.path}/user_database.db',
@@ -226,7 +248,10 @@ print('schema9 full audit restore passed')
       await entries.deleteRecords([r], operationId: 'blank-delete');
       expect(await f.records.list(), isEmpty);
       expect((await f.tickets.readModel()).objects, isEmpty);
-      await StorageSchema.validate(await f.records.database(), 9);
+      await StorageSchema.validate(
+        await f.records.database(),
+        StorageSchema.version,
+      );
     },
   );
   test(
@@ -385,7 +410,10 @@ print('schema9 full audit restore passed')
       );
       final s = await report();
       expect(s.lines.map((l) => l.record?.id), [other.id]);
-      await StorageSchema.validate(await f.records.database(), 9);
+      await StorageSchema.validate(
+        await f.records.database(),
+        StorageSchema.version,
+      );
     },
   );
   test(
@@ -501,7 +529,10 @@ print('schema9 full audit restore passed')
       ]);
       expect(results.where((x) => x), hasLength(1));
       expect((await f.tickets.readModel()).pools(d).single.quantity, 3);
-      await StorageSchema.validate(await f.records.database(), 9);
+      await StorageSchema.validate(
+        await f.records.database(),
+        StorageSchema.version,
+      );
     },
   );
   test(

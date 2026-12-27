@@ -5,11 +5,12 @@ import '../../cheki/data/nullable_schema.dart';
 import '../../cheki/data/record_store.dart';
 import '../../cheki/data/ticket_store.dart';
 import '../../cheki/data/entry_store.dart';
+import '../../cheki/data/event_schema.dart';
 import '../../cheki/data/transfer_store.dart';
 
 /// Storage versions are independent of product versions. Never rewrite legacy facts.
 class StorageSchema {
-  static const version = 9;
+  static const version = 10;
   static const migrations = {
     2: 'preserve_legacy_v1',
     3: 'catalog_base_v1',
@@ -19,6 +20,7 @@ class StorageSchema {
     7: 'cheki_coupon_link_v1',
     8: 'coupon_transfer_lineage_v1',
     9: 'record_void_direct_expense_v1',
+    10: 'live_events_v1',
   };
   static const migrationTable = 'count_tools_migrations';
   static const columns = <String, List<String>>{
@@ -110,6 +112,7 @@ class StorageSchema {
     if (schema >= 6) await TicketSchema.validate(db);
     if (schema >= 7) await EntrySchema.validate(db);
     if (schema >= 8) await TransferSchema.validate(db);
+    if (schema >= 10) await LiveEventSchema.validate(db);
   }
 
   /// Called only by sqflite version callbacks, which already run in one transaction.
@@ -142,6 +145,8 @@ class StorageSchema {
         await EntrySchema.create(db);
       } else if (step == 8) {
         await TransferSchema.create(db);
+      } else if (step == 10) {
+        await LiveEventSchema.create(db);
       }
       await db.insert(migrationTable, {
         'version': step,

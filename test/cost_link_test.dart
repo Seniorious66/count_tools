@@ -422,7 +422,7 @@ import recovery
 source=Path(sys.argv[2]).resolve(strict=True)
 assert source.parent.name.startswith('cheki-bi-')
 before=recovery.database_audit(source)
-assert before['version']==9
+assert before['version']==10
 with tempfile.TemporaryDirectory(prefix='cheki-cost-python-') as work:
     root=Path(work)
     inputs=root/'input';inputs.mkdir()

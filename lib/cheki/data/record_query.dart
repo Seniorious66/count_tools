@@ -262,17 +262,20 @@ final class RecordReadModel {
     required Iterable<IdentityEntity> members,
     required Iterable<CatalogEntity> sizes,
     Map<String, RecordCost> costs = const {},
+    Map<String, String> groupShortNames = const {},
   }) : records = List.unmodifiable(
          records.toList()..sort(compareRecordOccurrence),
        ),
        groups = Map.unmodifiable({for (final g in groups) g.id: g}),
        members = Map.unmodifiable({for (final m in members) m.id: m}),
        sizes = Map.unmodifiable({for (final s in sizes) s.id: s}),
-       costs = Map.unmodifiable(costs);
+       costs = Map.unmodifiable(costs),
+       groupShortNames = Map.unmodifiable(groupShortNames);
   final List<StoredRecord> records;
   final Map<String, CatalogEntity> groups, sizes;
   final Map<String, IdentityEntity> members;
   final Map<String, RecordCost> costs;
+  final Map<String, String> groupShortNames;
   RecordCost costFor(Iterable<String> recordIds) {
     final total = RecordCost();
     for (final id in recordIds.toSet()) {

@@ -55,13 +55,13 @@ void main() {
       expect(find.text('券库'), findsNothing);
       await tester.tap(find.byTooltip('新增团体'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), '合成团体');
+      await tester.enterText(find.byType(TextField).first, '合成团体');
       await tester.tap(find.text('保存'));
       await settleIo(tester);
       expect(find.text('合成团体'), findsOneWidget);
       await tester.tap(find.text('合成团体'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), '改名团体');
+      await tester.enterText(find.byType(TextField).first, '改名团体');
       await tester.tap(find.byType(SwitchListTile));
       await tester.tap(find.text('保存'));
       await settleIo(tester);
@@ -116,7 +116,7 @@ void main() {
     await settleIo(tester);
     await tester.tap(find.byTooltip('新增团体'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), '未保存内容');
+    await tester.enterText(find.byType(TextField).first, '未保存内容');
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.text('放弃修改？'), findsOneWidget);
@@ -147,7 +147,7 @@ void main() {
           ),
         ),
       );
-      await tester.enterText(find.byType(TextField), '当前输入');
+      await tester.enterText(find.byType(TextField).first, '当前输入');
       await tester.runAsync(
         () => store.edit(
           CatalogKind.group,
@@ -222,7 +222,7 @@ void main() {
           ),
         ),
       );
-      await tester.enterText(find.byType(TextField), '多字团体名称');
+      await tester.enterText(find.byType(TextField).first, '多字团体名称');
       await tester.pumpAndSettle();
       expect(tester.getRect(find.text('保存')).bottom, lessThanOrEqualTo(520));
       expect(find.text('保存').hitTestable(), findsOneWidget);
@@ -253,7 +253,7 @@ void main() {
     await settleIo(tester);
     await tester.tap(find.byTooltip('新增团体'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), '只写一次');
+    await tester.enterText(find.byType(TextField).first, '只写一次');
     await tester.tap(find.text('保存'));
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 100)),

@@ -8,6 +8,8 @@ import '../data/identity_store.dart';
 import '../data/record_store.dart';
 import '../data/ticket_store.dart';
 import '../data/bi_query.dart';
+import '../data/event_store.dart';
+import '../domain/group_abbreviation.dart';
 import 'bi_page.dart';
 import 'ticket_pages.dart';
 import 'backup_page.dart';
@@ -374,17 +376,43 @@ class _CatalogEditPageState extends State<CatalogEditPage> {
   late final _name = TextEditingController(
     text: widget.original?.knownName ?? '',
   );
+  final _shortName = TextEditingController();
+  String _initialShortName = '';
   late bool _active = widget.original?.active ?? true;
   final _operationId = newOperationId();
   String? _error;
   bool _saving = false, _discarded = false;
   bool get _dirty =>
       _name.text != (widget.original?.knownName ?? '') ||
+      (widget.kind == CatalogKind.group &&
+          _shortName.text.trim() != _initialShortName) ||
       _active != (widget.original?.active ?? true);
   @override
   void initState() {
     super.initState();
     _name.addListener(_inputChanged);
+    _shortName.addListener(_inputChanged);
+    if (widget.kind == CatalogKind.group && widget.original != null) {
+      _loadGroupShortName();
+    }
+  }
+
+  Future<void> _loadGroupShortName() async {
+    try {
+      final meta = await LiveEventStore(
+        widget.store.database,
+        clock: widget.store.clock,
+      ).listGroupMeta();
+      final existing = meta[widget.original!.id]?.shortName ?? '';
+      if (!mounted) return;
+      _initialShortName = existing;
+      if (_shortName.text.isEmpty && existing.isNotEmpty) {
+        _shortName.text = existing;
+      }
+      setState(() {});
+    } catch (_) {
+      // Ignore on pre-schema-10 isolated test databases.
+    }
   }
 
   void _inputChanged() {
@@ -394,7 +422,9 @@ class _CatalogEditPageState extends State<CatalogEditPage> {
   @override
   void dispose() {
     _name.removeListener(_inputChanged);
+    _shortName.removeListener(_inputChanged);
     _name.dispose();
+    _shortName.dispose();
     super.dispose();
   }
 
@@ -441,20 +471,32 @@ class _CatalogEditPageState extends State<CatalogEditPage> {
     });
     try {
       final original = widget.original;
+      final CatalogEntity savedEntity;
       if (original == null) {
-        await widget.store.create(
+        savedEntity = await widget.store.create(
           widget.kind,
           name: _name.text,
           operationId: _operationId,
         );
       } else {
-        await widget.store.edit(
+        savedEntity = await widget.store.edit(
           widget.kind,
           original: original,
           name: _name.text,
           active: _active,
           operationId: _operationId,
         );
+      }
+      if (widget.kind == CatalogKind.group &&
+          _shortName.text.trim() != _initialShortName) {
+        try {
+          await LiveEventStore(
+            widget.store.database,
+            clock: widget.store.clock,
+          ).setGroupShortName(savedEntity.id, _shortName.text);
+        } catch (_) {
+          // Ignore on pre-schema-10 isolated test databases.
+        }
       }
       RecordStore.invalidateReads();
       TicketStore.invalidateReads();
@@ -537,6 +579,23 @@ class _CatalogEditPageState extends State<CatalogEditPage> {
                       errorText: _error,
                     ),
                   ),
+                  if (widget.kind == CatalogKind.group)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: TextField(
+                        key: const ValueKey('group-short-name'),
+                        controller: _shortName,
+                        enabled: !_saving,
+                        maxLength: 8,
+                        decoration: InputDecoration(
+                          labelText: '简称（跨团显示）',
+                          hintText: _name.text.trim().isEmpty
+                              ? '留空自动生成 3 字母缩写'
+                              : '留空自动：${autoGroupAbbreviation(_name.text)}',
+                          counterText: '',
+                        ),
+                      ),
+                    ),
                   if (widget.original != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 16),

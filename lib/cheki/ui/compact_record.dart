@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../domain/group_abbreviation.dart';
 import 'theme.dart';
 
 /// Presentation only: IDs, grouping, money and navigation stay with the reader.
@@ -12,19 +13,22 @@ class CompactRecordContent extends StatelessWidget {
     required this.onTap,
     this.showDate = true,
     this.memberGroups,
+    this.memberGroupShortNames,
     super.key,
   });
   final String date, quantitySize, attributesReceipt, cost;
   final List<({String name, Color color})> members;
   final List<String?>? memberGroups;
+  final List<String?>? memberGroupShortNames;
   final VoidCallback onTap;
   final bool showDate;
 
-  static String _firstFive(String text) {
-    final trimmed = text.trim();
-    final runes = trimmed.runes.toList(growable: false);
-    if (runes.length <= 5) return trimmed;
-    return String.fromCharCodes(runes.take(5));
+  String? _shortNameOf(int index) {
+    final v =
+        memberGroupShortNames != null && index < memberGroupShortNames!.length
+        ? memberGroupShortNames![index]?.trim()
+        : null;
+    return (v == null || v.isEmpty) ? null : v;
   }
 
   String _groupOf(int index) {
@@ -42,6 +46,7 @@ class CompactRecordContent extends StatelessWidget {
     if (members.isEmpty) return '成员未填写';
     if (members.length == 1) return members.first.name;
     final groups = <String>[];
+    final shortByGroup = <String, String?>{};
     var hasUnknown = false;
     for (var i = 0; i < members.length; i++) {
       final g = _groupOf(i);
@@ -49,12 +54,14 @@ class CompactRecordContent extends StatelessWidget {
         hasUnknown = true;
       } else if (!groups.contains(g)) {
         groups.add(g);
+        shortByGroup[g] = _shortNameOf(i);
       }
     }
     if (groups.isEmpty) return members.first.name;
     if (groups.length == 1 && !hasUnknown) return groups.first;
     final parts = [
-      for (final g in groups) _firstFive(g),
+      for (final g in groups)
+        resolveGroupAbbreviation(g, override: shortByGroup[g]),
       if (hasUnknown) '未填团',
     ];
     return parts.join(' · ');

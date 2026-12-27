@@ -28,7 +28,7 @@ object PhoneBackupBridgeCore {
     const val APP_FLUTTER_PREFIX = "app_flutter/"
     const val PREFS_ZIP_ENTRY = "shared_prefs/FlutterSharedPreferences.xml"
     const val MIN_SCHEMA_VERSION = 1
-    const val MAX_SCHEMA_VERSION = 9
+    const val MAX_SCHEMA_VERSION = 10
 
     private val SQLITE_MAGIC = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
     private val AUXILIARY_SUFFIXES = listOf(".db-wal", ".db-shm", ".db-journal", ".tmp")

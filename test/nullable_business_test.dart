@@ -207,7 +207,9 @@ void main() {
                   !(r as Map)['name'].toString().contains('cheki_record') &&
                   !r['name'].toString().contains('cheki_ticket') &&
                   !r['name'].toString().contains('cheki_entry') &&
-                  !r['name'].toString().contains('cheki_transfer'),
+                  !r['name'].toString().contains('cheki_transfer') &&
+                  !r['name'].toString().contains('cheki_event') &&
+                  !r['name'].toString().contains('cheki_group_meta'),
             )
             .toList(),
         untouched,

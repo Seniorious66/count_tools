@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import '../../data/database/data_base.dart';
+import '../data/event_store.dart';
 import '../data/record_store.dart';
 import '../data/ticket_store.dart';
+import 'event_pages.dart';
 import 'ticket_pages.dart';
 import '../../value/info.dart';
 import 'catalog_pages.dart';
@@ -10,13 +12,14 @@ import 'record_pages.dart';
 import '../data/bi_query.dart';
 import 'bi_page.dart';
 
-/// M1 exposes working home/records; legacy projects remain in management.
+/// Application shell with 5 bottom destinations (首页 / 偶活 / 记录 / 券库 / 统计).
 class ChekiAppShell extends StatelessWidget {
   const ChekiAppShell({super.key});
   @override
   Widget build(BuildContext context) {
     final store = RecordStore(() => DatabaseHelper().database);
     final tickets = TicketStore(() => DatabaseHelper().database);
+    final events = LiveEventStore(() => DatabaseHelper().database);
     return ChekiShell(
       destinations: [
         ChekiDestination(
@@ -24,6 +27,12 @@ class ChekiAppShell extends StatelessWidget {
           label: '首页',
           icon: Icons.home_outlined,
           page: RecordHomePage(store: store, ticketStore: tickets),
+        ),
+        ChekiDestination(
+          id: 'events',
+          label: '偶活',
+          icon: Icons.event_note_outlined,
+          page: LiveEventListPage(store: events),
         ),
         ChekiDestination(
           id: 'records',
@@ -50,13 +59,16 @@ class ChekiAppShell extends StatelessWidget {
         );
         RecordStore.invalidateReads();
         TicketStore.invalidateReads();
+        LiveEventStore.invalidateReads();
       },
       actions: [
         IconButton(
           tooltip: '打开设置',
           icon: const Icon(Icons.settings),
           onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(builder: (_) => const ChekiSettingsPage()),
+            MaterialPageRoute<void>(
+              builder: (_) => ChekiSettingsPage(eventStore: events),
+            ),
           ),
         ),
       ],
@@ -65,7 +77,8 @@ class ChekiAppShell extends StatelessWidget {
 }
 
 class ChekiSettingsPage extends StatelessWidget {
-  const ChekiSettingsPage({super.key});
+  const ChekiSettingsPage({this.eventStore, super.key});
+  final LiveEventStore? eventStore;
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('设置')),
@@ -74,6 +87,11 @@ class ChekiSettingsPage extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          PosterStorageCard(
+            eventStore:
+                eventStore ?? LiveEventStore(() => DatabaseHelper().database),
+          ),
+          const SizedBox(height: 12),
           const ChekiCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

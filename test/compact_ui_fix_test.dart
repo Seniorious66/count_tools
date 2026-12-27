@@ -366,7 +366,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('等2人'), findsNothing);
-      expect(find.text('长团体名称 · 另一个团体'), findsOneWidget);
+      expect(find.text('长团体 · 另一个'), findsOneWidget);
       expect(t.takeException(), isNull);
       await capture(t, 'record-large');
       semantics.dispose();
