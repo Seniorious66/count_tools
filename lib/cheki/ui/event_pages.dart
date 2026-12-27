@@ -1,24 +1,38 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import '../data/event_store.dart';
+import '../data/nas_archive_store.dart';
 import '../data/poster_store.dart';
+import '../data/vision_llm_client.dart';
+import '../data/vision_llm_settings.dart';
 import '../domain/live_event_contract.dart';
 import '../domain/record_contract.dart';
+import '../domain/tt_parse_contract.dart';
 import 'components.dart';
+import 'event_settings_cards.dart';
 import 'theme.dart';
 
-enum _EventFilter { all, attended, bought, interestedOnly }
+enum _EventFilter { all, attended, bought }
 
 class LiveEventListPage extends StatefulWidget {
   const LiveEventListPage({
     required this.store,
     this.posterStoreLoader,
+    this.mediaPicker,
+    this.llmClient,
+    this.llmSettingsStore,
+    this.nasStore,
     super.key,
   });
 
   final LiveEventStore store;
   final Future<PosterStore> Function()? posterStoreLoader;
+  final PosterMediaPicker? mediaPicker;
+  final VisionLlmClient? llmClient;
+  final VisionLlmSettingsStore? llmSettingsStore;
+  final NasArchiveStore? nasStore;
 
   @override
   State<LiveEventListPage> createState() => _LiveEventListPageState();
@@ -30,6 +44,7 @@ class _LiveEventListPageState extends State<LiveEventListPage> {
   StreamSubscription<void>? _sub;
   _EventFilter _filter = _EventFilter.all;
   final _search = TextEditingController();
+  bool _parsing = false;
 
   @override
   void initState() {
@@ -47,6 +62,12 @@ class _LiveEventListPageState extends State<LiveEventListPage> {
       final ps = await loader();
       if (!mounted) return;
       setState(() => _posters = ps);
+      // Silent foreground catch-up if a weekly Tuesday LAN window was missed.
+      unawaited(
+        (widget.nasStore ?? NasArchiveStore())
+            .catchUpIfMissedTuesday(eventStore: widget.store, posterStore: ps)
+            .catchError((_) => null),
+      );
     } catch (_) {
       // Ignore in isolated widget tests without platform path_provider.
     }
@@ -74,6 +95,168 @@ class _LiveEventListPageState extends State<LiveEventListPage> {
     }
   }
 
+  Future<void> _uploadAndParsePoster() async {
+    if (_parsing) return;
+    final settingsStore = widget.llmSettingsStore ?? VisionLlmSettingsStore();
+    final cfg = await settingsStore.load();
+    final primary = cfg.primaryProfile;
+    if (primary == null || !primary.isConfigured) {
+      if (!mounted) return;
+      final goSettings = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('尚未配置 AI 识图模型'),
+          content: const Text(
+            '请先在「AI 识图模型设置」中填入 API Key（推荐主力 Qwen qwen4-max + 并行无思考复核 Alaya deepseek-v4.1-flash）。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('稍后'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('去配置'),
+            ),
+          ],
+        ),
+      );
+      if (goSettings == true && mounted) {
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) =>
+                VisionLlmSettingsPage(settingsStore: settingsStore),
+          ),
+        );
+      }
+      return;
+    }
+
+    PickedPosterImage? picked;
+    try {
+      picked = await (widget.mediaPicker ?? PosterMediaPicker()).pickPoster();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('选图失败：$e')));
+      }
+      return;
+    }
+    if (picked == null || !mounted) return;
+
+    final crosscheck = cfg.crosscheckProfile;
+    final statusLabel = crosscheck != null && crosscheck.isConfigured
+        ? '正在识图（${primary.model} + 并行复核 ${crosscheck.model}）…'
+        : '正在识图（${primary.model}）…';
+
+    setState(() => _parsing = true);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          content: Row(
+            children: [
+              const SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(strokeWidth: 2.5),
+              ),
+              const SizedBox(width: 14),
+              Expanded(child: Text(statusLabel)),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    try {
+      final knownGroups = cfg.injectLocalCatalog
+          ? await widget.store.listActiveGroupNames()
+          : const <String>[];
+      final client = widget.llmClient ?? VisionLlmClient();
+      final parsed = await client.parseWithOptionalCrosscheck(
+        primary: primary,
+        crosscheck: crosscheck,
+        imageBytes: picked.originalBytes,
+        knownGroupNames: knownGroups,
+      );
+
+      final ps = _posters ?? await (widget.posterStoreLoader ?? PosterStore.app)();
+      final saved = await widget.store.saveEvent(
+        LiveEventDraft(
+          title: parsed.title,
+          occurredOn: parsed.occurredOn,
+          venue: parsed.venue,
+          openTime: parsed.openTime,
+          startTime: parsed.startTime,
+          parseModelLabel: parsed.primaryModelLabel,
+          slots: parsed.slots,
+        ),
+        eventId: null,
+        autoCreateGroups: true,
+        action: 'create',
+      );
+      final savedPaths = await ps.savePosterBytes(
+        eventId: saved.id,
+        originalBytes: picked.originalBytes,
+        thumbBytes: picked.thumbBytes,
+      );
+      await widget.store.saveEvent(
+        LiveEventDraft(
+          title: saved.title,
+          occurredOn: saved.occurredOn,
+          venue: saved.venue,
+          openTime: saved.openTime,
+          startTime: saved.startTime,
+          posterThumbPath: savedPaths.thumbRel,
+          posterOriginalPath: savedPaths.originalRel,
+          parseModelLabel: saved.parseModelLabel,
+          slots: parsed.slots,
+        ),
+        eventId: saved.id,
+        autoCreateGroups: false,
+        action: 'update',
+      );
+
+      if (parsed.crosscheckDiffs.isNotEmpty) {
+        await CrosscheckCacheStore(ps).saveDiffs(
+          saved.id,
+          diffs: parsed.crosscheckDiffs,
+          crosscheckModelLabel: parsed.crosscheckModelLabel,
+        );
+      }
+
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+        setState(() {
+          _posters = ps;
+          _parsing = false;
+        });
+        if (parsed.crosscheckDiffs.isNotEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                '已自动保存（${parsed.slots.length} 个时段，复核发现 ${parsed.crosscheckDiffs.length} 处差异已标出）',
+              ),
+            ),
+          );
+        }
+        await _openDetail(saved.id);
+      }
+    } catch (e) {
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+        setState(() => _parsing = false);
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('识图失败：$e')));
+      }
+    }
+  }
+
   Future<void> _openDetail(String eventId) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
@@ -81,6 +264,9 @@ class _LiveEventListPageState extends State<LiveEventListPage> {
           store: widget.store,
           eventId: eventId,
           posterStore: _posters,
+          llmClient: widget.llmClient,
+          llmSettingsStore: widget.llmSettingsStore,
+          nasStore: widget.nasStore,
         ),
       ),
     );
@@ -97,9 +283,6 @@ class _LiveEventListPageState extends State<LiveEventListPage> {
           break;
         case _EventFilter.bought:
           if (!ev.ticketPurchased) return false;
-          break;
-        case _EventFilter.interestedOnly:
-          if (ev.ticketPurchased || ev.attended) return false;
           break;
       }
       if (q.isEmpty) return true;
@@ -217,42 +400,60 @@ class _LiveEventListPageState extends State<LiveEventListPage> {
                 ),
               ),
               const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  key: const ValueKey('event-create-button'),
-                  onPressed: _createEvent,
-                  icon: const Icon(Icons.add),
-                  label: const Text('新建偶活'),
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: FilledButton.icon(
+                      key: const ValueKey('event-upload-tt-button'),
+                      onPressed: _parsing ? null : _uploadAndParsePoster,
+                      icon: const Icon(Icons.auto_awesome, size: 18),
+                      label: const Text('上传 TT 图识图'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 2,
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('event-create-button'),
+                      onPressed: _createEvent,
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('手动新建'),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
+              Row(
+                key: const ValueKey('event-filter-row'),
                 children: [
-                  ChoiceChip(
-                    label: Text('全部 (${all.length})'),
-                    selected: _filter == _EventFilter.all,
-                    onSelected: (_) => setState(() => _filter = _EventFilter.all),
+                  Expanded(
+                    child: _EventFilterPill(
+                      key: const ValueKey('event-filter-all'),
+                      label: '全部 (${all.length})',
+                      selected: _filter == _EventFilter.all,
+                      onTap: () => setState(() => _filter = _EventFilter.all),
+                    ),
                   ),
-                  ChoiceChip(
-                    label: Text('已入场 ($attendedCount)'),
-                    selected: _filter == _EventFilter.attended,
-                    onSelected: (_) =>
-                        setState(() => _filter = _EventFilter.attended),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _EventFilterPill(
+                      key: const ValueKey('event-filter-attended'),
+                      label: '已入场 ($attendedCount)',
+                      selected: _filter == _EventFilter.attended,
+                      onTap: () =>
+                          setState(() => _filter = _EventFilter.attended),
+                    ),
                   ),
-                  ChoiceChip(
-                    label: Text('已买票 ($boughtCount)'),
-                    selected: _filter == _EventFilter.bought,
-                    onSelected: (_) =>
-                        setState(() => _filter = _EventFilter.bought),
-                  ),
-                  ChoiceChip(
-                    label: const Text('仅感兴趣'),
-                    selected: _filter == _EventFilter.interestedOnly,
-                    onSelected: (_) =>
-                        setState(() => _filter = _EventFilter.interestedOnly),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _EventFilterPill(
+                      key: const ValueKey('event-filter-bought'),
+                      label: '已买票 ($boughtCount)',
+                      selected: _filter == _EventFilter.bought,
+                      onTap: () =>
+                          setState(() => _filter = _EventFilter.bought),
+                    ),
                   ),
                 ],
               ),
@@ -438,17 +639,68 @@ class _EventListCard extends StatelessWidget {
   );
 }
 
+class _EventFilterPill extends StatelessWidget {
+  const _EventFilterPill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    super.key,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? ChekiColors.blue : ChekiColors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(
+          color: selected ? ChekiColors.blueInk.withValues(alpha: 0.35) : ChekiColors.line,
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+          child: Center(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                color: selected ? ChekiColors.blueInk : ChekiColors.ink,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class LiveEventDetailPage extends StatefulWidget {
   const LiveEventDetailPage({
     required this.store,
     required this.eventId,
     this.posterStore,
+    this.llmClient,
+    this.llmSettingsStore,
+    this.nasStore,
     super.key,
   });
 
   final LiveEventStore store;
   final String eventId;
   final PosterStore? posterStore;
+  final VisionLlmClient? llmClient;
+  final VisionLlmSettingsStore? llmSettingsStore;
+  final NasArchiveStore? nasStore;
 
   @override
   State<LiveEventDetailPage> createState() => _LiveEventDetailPageState();
@@ -458,24 +710,201 @@ class _LiveEventDetailPageState extends State<LiveEventDetailPage> {
   late Future<LiveEvent?> _future;
   StreamSubscription<void>? _sub;
   bool _starredOnly = false;
+  bool _reparsing = false;
+  Map<int, CrosscheckSlotDiff> _diffs = const {};
+  String? _crosscheckModelLabel;
 
   @override
   void initState() {
     super.initState();
     _future = widget.store.getEvent(widget.eventId);
+    _loadDiffs();
     _sub = LiveEventStore.changes.listen((_) {
       if (mounted) _reload();
     });
   }
 
-  void _reload() => setState(() {
-    _future = widget.store.getEvent(widget.eventId);
-  });
+  Future<void> _loadDiffs() async {
+    final ps = widget.posterStore;
+    if (ps == null) return;
+    final loaded = await CrosscheckCacheStore(ps).loadDiffs(widget.eventId);
+    if (!mounted) return;
+    setState(() {
+      _diffs = loaded.diffs;
+      _crosscheckModelLabel = loaded.modelLabel;
+    });
+  }
+
+  void _reload() {
+    setState(() {
+      _future = widget.store.getEvent(widget.eventId);
+    });
+    _loadDiffs();
+  }
 
   @override
   void dispose() {
     _sub?.cancel();
     super.dispose();
+  }
+
+  Future<void> _reparseWithModel(LiveEvent ev) async {
+    if (_reparsing) return;
+    final settingsStore = widget.llmSettingsStore ?? VisionLlmSettingsStore();
+    final cfg = await settingsStore.load();
+    final configured = cfg.configuredProfiles;
+    if (configured.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('请先在设置中配置至少一个 AI 识图模型')),
+      );
+      return;
+    }
+
+    if (!mounted) return;
+    final chosen = await showModalBottomSheet<LlmModelProfile>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: Text(
+                '选择模型重新识别',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              ),
+            ),
+            for (final p in configured)
+              ListTile(
+                title: Text(p.name),
+                subtitle: Text(
+                  '${p.model}${p.enableThinking ? '（思考）' : ''}',
+                ),
+                trailing: p.model == ev.parseModelLabel
+                    ? const Icon(Icons.check, color: ChekiColors.blueInk)
+                    : null,
+                onTap: () => Navigator.pop(ctx, p),
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (chosen == null || !mounted) return;
+
+    setState(() => _reparsing = true);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          content: Row(
+            children: [
+              const SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(strokeWidth: 2.5),
+              ),
+              const SizedBox(width: 14),
+              Expanded(child: Text('正在使用 ${chosen.model} 重新识别…')),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    try {
+      Uint8List? bytes;
+      final origFile = widget.posterStore?.resolveRelative(
+        ev.posterOriginalPath,
+      );
+      if (origFile != null && await origFile.exists()) {
+        bytes = await origFile.readAsBytes();
+      } else if (ev.posterRemoteRef != null) {
+        bytes = await (widget.nasStore ?? NasArchiveStore())
+            .fetchOriginalFromNas(ev);
+      } else {
+        final thumbFile = widget.posterStore?.resolveRelative(
+          ev.posterThumbPath,
+        );
+        if (thumbFile != null && await thumbFile.exists()) {
+          bytes = await thumbFile.readAsBytes();
+        }
+      }
+      if (bytes == null) {
+        throw StateError('未找到可用于重识的海报图片');
+      }
+
+      final knownGroups = cfg.injectLocalCatalog
+          ? await widget.store.listActiveGroupNames()
+          : const <String>[];
+      final crosscheck = cfg.crosscheckEnabled &&
+              cfg.crosscheckProfile != null &&
+              cfg.crosscheckProfile!.id != chosen.id
+          ? cfg.crosscheckProfile
+          : null;
+      final parsed = await (widget.llmClient ?? VisionLlmClient())
+          .parseWithOptionalCrosscheck(
+            primary: chosen,
+            crosscheck: crosscheck,
+            imageBytes: bytes,
+            knownGroupNames: knownGroups,
+          );
+
+      // Preserve user's ticket / attendance / note while updating parsed timetable.
+      await widget.store.saveEvent(
+        LiveEventDraft(
+          title: parsed.title,
+          occurredOn: parsed.occurredOn ?? ev.occurredOn,
+          venue: parsed.venue ?? ev.venue,
+          openTime: parsed.openTime ?? ev.openTime,
+          startTime: parsed.startTime ?? ev.startTime,
+          posterThumbPath: ev.posterThumbPath,
+          posterOriginalPath: ev.posterOriginalPath,
+          posterRemoteRef: ev.posterRemoteRef,
+          posterArchivedAt: ev.posterArchivedAt,
+          interested: ev.interested,
+          ticketPurchased: ev.ticketPurchased,
+          ticketPriceRaw: ev.ticketPriceRaw,
+          attended: ev.attended,
+          parseModelLabel: parsed.primaryModelLabel,
+          note: ev.note,
+          slots: parsed.slots,
+        ),
+        eventId: ev.id,
+        autoCreateGroups: true,
+        action: 'reparse',
+      );
+      if (widget.posterStore != null) {
+        await CrosscheckCacheStore(widget.posterStore!).saveDiffs(
+          ev.id,
+          diffs: parsed.crosscheckDiffs,
+          crosscheckModelLabel: parsed.crosscheckModelLabel,
+        );
+      }
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+        setState(() => _reparsing = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '已用 ${chosen.model} 重新识别并保存（${parsed.slots.length} 个时段）',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+        setState(() => _reparsing = false);
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('重识失败：$e')));
+      }
+    }
   }
 
   Future<void> _editMeta(LiveEvent ev) async {
@@ -534,6 +963,7 @@ class _LiveEventDetailPageState extends State<LiveEventDetailPage> {
 
   Future<void> _editSlot(LiveEvent ev, {int? index}) async {
     final existing = index == null ? null : ev.slots[index];
+    final diff = index == null ? null : _diffs[index];
     final nameCtrl = TextEditingController(text: existing?.rawName ?? '');
     final liveStartCtrl = TextEditingController(
       text: existing?.liveStartMin == null
@@ -568,6 +998,74 @@ class _LiveEventDetailPageState extends State<LiveEventDetailPage> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (diff != null) ...[
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: ChekiColors.warningSurface,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '复核候选${_crosscheckModelLabel != null ? '（$_crosscheckModelLabel）' : ''}：${diff.reason}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: ChekiColors.warning,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          diff.summaryLabel,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: ChekiColors.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            key: const ValueKey('slot-adopt-crosscheck'),
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: () {
+                              setLocal(() {
+                                nameCtrl.text = diff.crosscheckName;
+                                if (diff.crosscheckLiveStartMin != null) {
+                                  liveStartCtrl.text = formatExtendedMinutes(
+                                    diff.crosscheckLiveStartMin!,
+                                  );
+                                }
+                                if (diff.crosscheckLiveEndMin != null) {
+                                  liveEndCtrl.text = formatExtendedMinutes(
+                                    diff.crosscheckLiveEndMin!,
+                                  );
+                                }
+                                if (diff.crosscheckMeetStartMin != null) {
+                                  meetStartCtrl.text = formatExtendedMinutes(
+                                    diff.crosscheckMeetStartMin!,
+                                  );
+                                }
+                                if (diff.crosscheckMeetEndMin != null) {
+                                  meetEndCtrl.text = formatExtendedMinutes(
+                                    diff.crosscheckMeetEndMin!,
+                                  );
+                                }
+                              });
+                            },
+                            child: const Text('一键采纳复核结果'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 TextField(
                   key: const ValueKey('slot-name-input'),
                   controller: nameCtrl,
@@ -698,12 +1196,18 @@ class _LiveEventDetailPageState extends State<LiveEventDetailPage> {
       ),
     );
 
+    void disposeControllers() {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        nameCtrl.dispose();
+        liveStartCtrl.dispose();
+        liveEndCtrl.dispose();
+        meetStartCtrl.dispose();
+        meetEndCtrl.dispose();
+      });
+    }
+
     if (action == null || !mounted) {
-      nameCtrl.dispose();
-      liveStartCtrl.dispose();
-      liveEndCtrl.dispose();
-      meetStartCtrl.dispose();
-      meetEndCtrl.dispose();
+      disposeControllers();
       return;
     }
 
@@ -745,11 +1249,9 @@ class _LiveEventDetailPageState extends State<LiveEventDetailPage> {
       }
     }
 
-    nameCtrl.dispose();
-    liveStartCtrl.dispose();
-    liveEndCtrl.dispose();
-    meetStartCtrl.dispose();
-    meetEndCtrl.dispose();
+    if (index != null && widget.posterStore != null && _diffs.containsKey(index)) {
+      await CrosscheckCacheStore(widget.posterStore!).clearDiff(ev.id, index);
+    }
 
     await widget.store.saveEvent(
       LiveEventDraft(
@@ -774,6 +1276,7 @@ class _LiveEventDetailPageState extends State<LiveEventDetailPage> {
       autoCreateGroups: true,
       action: 'update',
     );
+    disposeControllers();
   }
 
   Future<void> _deleteEvent(LiveEvent ev) async {
@@ -801,6 +1304,9 @@ class _LiveEventDetailPageState extends State<LiveEventDetailPage> {
       ev.posterThumbPath,
       ev.posterOriginalPath,
     );
+    if (widget.posterStore != null) {
+      await CrosscheckCacheStore(widget.posterStore!).deleteForEvent(ev.id);
+    }
     await widget.store.deleteEvent(ev.id);
     if (mounted) Navigator.pop(context);
   }
@@ -808,26 +1314,18 @@ class _LiveEventDetailPageState extends State<LiveEventDetailPage> {
   void _openPosterViewer(LiveEvent ev) {
     final orig = widget.posterStore?.resolveRelative(ev.posterOriginalPath);
     final thumb = widget.posterStore?.resolveRelative(ev.posterThumbPath);
-    final file = (orig != null && orig.existsSync())
-        ? orig
-        : (thumb != null && thumb.existsSync() ? thumb : null);
-    if (file == null) return;
+    if ((orig == null || !orig.existsSync()) &&
+        (thumb == null || !thumb.existsSync()) &&
+        ev.posterRemoteRef == null) {
+      return;
+    }
     Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => Scaffold(
-          backgroundColor: Colors.black,
-          appBar: AppBar(
-            backgroundColor: Colors.black,
-            foregroundColor: Colors.white,
-            title: Text(ev.title, style: const TextStyle(color: Colors.white)),
-          ),
-          body: Center(
-            child: InteractiveViewer(
-              minScale: 0.5,
-              maxScale: 5,
-              child: Image.file(file),
-            ),
-          ),
+        builder: (_) => _PosterViewerPage(
+          event: ev,
+          localOriginal: orig != null && orig.existsSync() ? orig : null,
+          localThumb: thumb != null && thumb.existsSync() ? thumb : null,
+          nasStore: widget.nasStore ?? NasArchiveStore(),
         ),
       ),
     );
@@ -868,10 +1366,20 @@ class _LiveEventDetailPageState extends State<LiveEventDetailPage> {
         );
         final hasPoster = thumbFile != null && thumbFile.existsSync();
 
+        final hasAnyPoster =
+            hasPoster || (ev.posterRemoteRef != null && ev.posterRemoteRef!.isNotEmpty);
+
         return Scaffold(
           appBar: AppBar(
             title: Text(ev.title, maxLines: 1, overflow: TextOverflow.ellipsis),
             actions: [
+              if (hasAnyPoster)
+                IconButton(
+                  key: const ValueKey('event-reparse-button'),
+                  tooltip: '换模型重识',
+                  onPressed: _reparsing ? null : () => _reparseWithModel(ev),
+                  icon: const Icon(Icons.auto_awesome_outlined),
+                ),
               IconButton(
                 tooltip: '编辑偶活',
                 onPressed: () => _editMeta(ev),
@@ -1067,6 +1575,9 @@ class _LiveEventDetailPageState extends State<LiveEventDetailPage> {
                               _SlotRow(
                                 slot: visibleSlots[k].$2,
                                 showMeetLayout: ev.hasMeetSlots,
+                                hasCrosscheckDiff: _diffs.containsKey(
+                                  visibleSlots[k].$1,
+                                ),
                                 onTap: () => _editSlot(
                                   ev,
                                   index: visibleSlots[k].$1,
@@ -1092,17 +1603,150 @@ class _LiveEventDetailPageState extends State<LiveEventDetailPage> {
   }
 }
 
+class _PosterViewerPage extends StatefulWidget {
+  const _PosterViewerPage({
+    required this.event,
+    required this.nasStore,
+    this.localOriginal,
+    this.localThumb,
+  });
+
+  final LiveEvent event;
+  final File? localOriginal;
+  final File? localThumb;
+  final NasArchiveStore nasStore;
+
+  @override
+  State<_PosterViewerPage> createState() => _PosterViewerPageState();
+}
+
+class _PosterViewerPageState extends State<_PosterViewerPage> {
+  Uint8List? _nasBytes;
+  bool _loadingNas = false;
+  String? _nasHint;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.localOriginal == null && widget.event.posterRemoteRef != null) {
+      _loadFromNas();
+    }
+  }
+
+  Future<void> _loadFromNas() async {
+    setState(() {
+      _loadingNas = true;
+      _nasHint = null;
+    });
+    try {
+      final bytes = await widget.nasStore.fetchOriginalFromNas(widget.event);
+      if (mounted) {
+        setState(() {
+          _nasBytes = bytes;
+          _loadingNas = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loadingNas = false;
+          _nasHint = e is NasNotOnLanException
+              ? e.message
+              : '原图已归档至家庭局域网 NAS，回家连 Wi-Fi 可看高清原图';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget content;
+    if (widget.localOriginal != null) {
+      content = Image.file(widget.localOriginal!);
+    } else if (_nasBytes != null) {
+      content = Image.memory(_nasBytes!);
+    } else if (widget.localThumb != null) {
+      content = Image.file(widget.localThumb!);
+    } else {
+      content = const Text(
+        '暂无可预览的图片',
+        style: TextStyle(color: Colors.white70),
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: Text(
+          widget.event.title,
+          style: const TextStyle(color: Colors.white),
+        ),
+        actions: [
+          if (_loadingNas)
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.white,
+                ),
+              ),
+            )
+          else if (widget.localOriginal == null &&
+              _nasBytes == null &&
+              widget.event.posterRemoteRef != null)
+            IconButton(
+              tooltip: '重新从局域网 NAS 拉取原图',
+              onPressed: _loadFromNas,
+              icon: const Icon(Icons.refresh, color: Colors.white),
+            ),
+        ],
+      ),
+      body: Column(
+        children: [
+          if (_nasHint != null)
+            Container(
+              width: double.infinity,
+              color: Colors.white12,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              child: Text(
+                _nasHint!,
+                style: const TextStyle(color: Colors.white70, fontSize: 12),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          Expanded(
+            child: Center(
+              child: InteractiveViewer(
+                minScale: 0.5,
+                maxScale: 5,
+                child: content,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _SlotRow extends StatelessWidget {
   const _SlotRow({
     required this.slot,
     required this.showMeetLayout,
     required this.onTap,
+    this.hasCrosscheckDiff = false,
     this.onToggleStar,
   });
 
   final LiveEventSlot slot;
   final bool showMeetLayout;
   final VoidCallback onTap;
+  final bool hasCrosscheckDiff;
   final VoidCallback? onToggleStar;
 
   @override
@@ -1144,17 +1788,29 @@ class _SlotRow extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          slot.rawName,
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: slot.isInterlude
-                                ? FontWeight.w400
-                                : FontWeight.w600,
-                            color: slot.isInterlude
-                                ? ChekiColors.muted
-                                : ChekiColors.ink,
-                          ),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                slot.rawName,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: slot.isInterlude
+                                      ? FontWeight.w400
+                                      : FontWeight.w600,
+                                  color: slot.isInterlude
+                                      ? ChekiColors.muted
+                                      : ChekiColors.ink,
+                                ),
+                              ),
+                            ),
+                            if (hasCrosscheckDiff)
+                              _slotChip(
+                                '复核有异',
+                                ChekiColors.warningSurface,
+                                ChekiColors.warning,
+                              ),
+                          ],
                         ),
                         const SizedBox(height: 4),
                         Wrap(
@@ -1194,17 +1850,31 @@ class _SlotRow extends StatelessWidget {
                     ),
                   ),
                   Expanded(
-                    child: Text(
-                      slot.rawName,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: slot.isInterlude
-                            ? FontWeight.w400
-                            : FontWeight.w600,
-                        color: slot.isInterlude
-                            ? ChekiColors.muted
-                            : ChekiColors.ink,
-                      ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            slot.rawName,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: slot.isInterlude
+                                  ? FontWeight.w400
+                                  : FontWeight.w600,
+                              color: slot.isInterlude
+                                  ? ChekiColors.muted
+                                  : ChekiColors.ink,
+                            ),
+                          ),
+                        ),
+                        if (hasCrosscheckDiff) ...[
+                          const SizedBox(width: 6),
+                          _slotChip(
+                            '复核有异',
+                            ChekiColors.warningSurface,
+                            ChekiColors.warning,
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                   if (onToggleStar != null)

@@ -4,6 +4,7 @@ import '../data/event_store.dart';
 import '../data/record_store.dart';
 import '../data/ticket_store.dart';
 import 'event_pages.dart';
+import 'event_settings_cards.dart';
 import 'ticket_pages.dart';
 import '../../value/info.dart';
 import 'catalog_pages.dart';
@@ -84,41 +85,56 @@ class ChekiSettingsPage extends StatelessWidget {
     appBar: AppBar(title: const Text('设置')),
     body: SafeArea(
       top: false,
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          PosterStorageCard(
-            eventStore:
-                eventStore ?? LiveEventStore(() => DatabaseHelper().database),
-          ),
-          const SizedBox(height: 12),
-          const ChekiCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('版本'),
-                SizedBox(height: 8),
-                Text('${AppInfo.appVersion} (${AppInfo.versionCode})'),
-              ],
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const VisionLlmSettingsCard(),
+            const SizedBox(height: 8),
+            NasArchiveSettingsCard(
+              eventStore:
+                  eventStore ?? LiveEventStore(() => DatabaseHelper().database),
             ),
-          ),
-          const SizedBox(height: 12),
-          ChekiCard(
-            child: ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('关于'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => showAboutDialog(
-                context: context,
-                applicationName: 'Cheki账本',
-                applicationVersion:
-                    '${AppInfo.appVersion} (${AppInfo.versionCode})',
-                applicationLegalese:
-                    '基于 fmqwd/count_tools 的个人客制化项目。\n沿用 Apache License 2.0。\n原作者 Copyright © 2024 fmqwd。',
+            const SizedBox(height: 8),
+            const ChekiCard(
+              padding: EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                alignment: WrapAlignment.spaceBetween,
+                children: [
+                  Text('版本'),
+                  Text('${AppInfo.appVersion} (${AppInfo.versionCode})'),
+                ],
               ),
             ),
-          ),
-        ],
+            const SizedBox(height: 8),
+            ChekiCard(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+              child: ListTile(
+                dense: true,
+                visualDensity: VisualDensity.compact,
+                contentPadding: EdgeInsets.zero,
+                title: const Text('关于'),
+                trailing: const Icon(Icons.chevron_right, size: 20),
+                onTap: () => showAboutDialog(
+                  context: context,
+                  applicationName: 'Cheki账本',
+                  applicationVersion:
+                      '${AppInfo.appVersion} (${AppInfo.versionCode})',
+                  applicationLegalese:
+                      '基于 fmqwd/count_tools 的个人客制化项目。\n沿用 Apache License 2.0。\n原作者 Copyright © 2024 fmqwd。',
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            PosterStorageCard(
+              eventStore:
+                  eventStore ?? LiveEventStore(() => DatabaseHelper().database),
+            ),
+          ],
+        ),
       ),
     ),
   );

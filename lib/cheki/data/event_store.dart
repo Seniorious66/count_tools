@@ -407,6 +407,40 @@ class LiveEventStore {
     invalidateReads();
   }
 
+  Future<void> markPosterArchived(
+    String eventId, {
+    required String remoteRef,
+    required String archivedAt,
+  }) async {
+    final db = await database();
+    await db.update(
+      LiveEventSchema.events,
+      {
+        'poster_remote_ref': remoteRef,
+        'poster_archived_at': archivedAt,
+        'updated_at': actionStamp(clock()),
+      },
+      where: 'id=?',
+      whereArgs: [eventId],
+    );
+    invalidateReads();
+  }
+
+  Future<List<String>> listActiveGroupNames() async {
+    final db = await database();
+    final rows = await db.query(
+      CatalogKind.group.table,
+      columns: ['name'],
+      where: 'active=1',
+      orderBy: 'updated_at DESC, name ASC',
+    );
+    return [
+      for (final row in rows)
+        if ((row['name'] as String?)?.trim().isNotEmpty == true)
+          (row['name'] as String).trim(),
+    ];
+  }
+
   /// Deletes an event and deactivates any orphan auto-created catalog groups
   /// that have no members, tickets, or other event slot references.
   Future<int> deleteEvent(String eventId, {String? operationId}) async {
