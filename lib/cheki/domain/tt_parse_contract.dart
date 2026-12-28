@@ -167,15 +167,19 @@ ParsedTtResult parseTtJsonPayload(
   );
 }
 
-/// Deterministic monotonic extended-clock normalizer:
+/// Deterministic extended-clock normalizer:
 /// guarantees that overnight events rolling past 00:00 accumulate +24h
-/// (24:15, 25:30, 28:00, even multi-day 49:30) and never wrap back to 00:xx.
+/// (24:15, 25:30, 28:00, even multi-day 49:30) and never wrap back to 00:xx,
+/// while tolerating out-of-order afternoon grids (e.g. irregular festival posters
+/// where a 15:00 center box is emitted after 16:25) by sorting chronologically
+/// instead of falsely adding 24h!
 List<LiveEventSlotDraft> normalizeOvernightSlots(
   List<LiveEventSlotDraft> slots, {
   String? eventStartTime,
 }) {
   if (slots.isEmpty) return const [];
   var cursor = parseExtendedMinutes(eventStartTime) ?? 0;
+  var dayOffset = 0;
   final out = <LiveEventSlotDraft>[];
 
   for (final slot in slots) {
@@ -185,27 +189,41 @@ List<LiveEventSlotDraft> normalizeOvernightSlots(
     var me = slot.meetEndMin;
 
     if (ls != null) {
-      // Allow up to 60 min overlap for parallel stages without adding 24h,
-      // while genuine midnight wrap (e.g. 23:40 -> 00:15) rolls +24h.
-      while (ls! + 60 < cursor) {
-        ls += 24 * 60;
+      if (ls < 24 * 60) {
+        final prevMod = cursor % (24 * 60);
+        // True midnight crossing: previous slot was late evening (>= 20:00)
+        // and next slot is early morning (< 10:00).
+        if (prevMod >= 20 * 60 && ls < 10 * 60 && ls + dayOffset < cursor) {
+          dayOffset += 24 * 60;
+        }
+        ls += dayOffset;
       }
-      cursor = ls;
+      if (ls > cursor) cursor = ls;
     }
     if (le != null) {
+      if (le < 24 * 60) {
+        le += dayOffset;
+      }
       final base = ls ?? cursor;
-      while (le! < base) {
+      if (le < base && base % (24 * 60) >= 20 * 60 && (le % (24 * 60)) < 10 * 60) {
         le += 24 * 60;
+        dayOffset += 24 * 60;
+      } else {
+        while (le! < base) {
+          le += 24 * 60;
+        }
       }
       if (le > cursor) cursor = le;
     }
     if (ms != null) {
+      if (ms < 24 * 60) ms += dayOffset;
       final base = ls ?? cursor;
       while (ms! + 60 < base) {
         ms += 24 * 60;
       }
     }
     if (me != null) {
+      if (me < 24 * 60) me += dayOffset;
       final base = ms ?? le ?? ls ?? cursor;
       while (me! < base) {
         me += 24 * 60;
@@ -226,7 +244,16 @@ List<LiveEventSlotDraft> normalizeOvernightSlots(
       ),
     );
   }
-  return out;
+
+  // Sort chronologically if an irregular grid emitted an afternoon box out of order.
+  final indexed = [for (var i = 0; i < out.length; i++) (i, out[i])];
+  indexed.sort((a, b) {
+    final am = a.$2.liveStartMin ?? a.$2.meetStartMin ?? 1 << 30;
+    final bm = b.$2.liveStartMin ?? b.$2.meetStartMin ?? 1 << 30;
+    final c = am.compareTo(bm);
+    return c != 0 ? c : a.$1.compareTo(b.$1);
+  });
+  return [for (final item in indexed) item.$2];
 }
 
 /// Compares primary (e.g. qwen4-max THINK) vs secondary no-think crosscheck

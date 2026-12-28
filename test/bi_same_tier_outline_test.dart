@@ -166,7 +166,7 @@ void main() {
                 ),
               )
               .toList();
-          expect(chips.length, 3);
+          expect(chips.length, 4);
           expect(chips.where((c) => c.selected).length, 1);
           expect(
             find.descendant(of: body, matching: find.byType(ChoiceChip)),

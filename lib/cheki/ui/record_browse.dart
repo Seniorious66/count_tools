@@ -321,41 +321,84 @@ class _RecordListPageState extends State<RecordListPage>
           children: [
             if (widget.embedded)
               Wrap(alignment: WrapAlignment.end, children: _actions),
-            Wrap(
-              spacing: 8,
+            Row(
+              key: const ValueKey('record-filter-row'),
               children: [
                 for (final (value, label) in [
                   (RecordSelection.all, '全部'),
                   (RecordSelection.awaitingReceipt, '未领取'),
-                ])
-                  ChoiceChip(
-                    label: Text(label),
-                    selected: _filter.selection == value,
-                    onSelected: (_) => setState(
-                      () => _filter = RecordFilter(
-                        selection: value,
-                        memberId: _filter.memberId,
-                        sizeId: _filter.sizeId,
-                        from: value == RecordSelection.undated
-                            ? null
-                            : _filter.from,
-                        through: value == RecordSelection.undated
-                            ? null
-                            : _filter.through,
+                ]) ...[
+                  Expanded(
+                    child: ChoiceChip(
+                      showCheckmark: false,
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+                      label: Center(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                      selected: _filter.selection == value,
+                      onSelected: (_) => setState(
+                        () => _filter = RecordFilter(
+                          selection: value,
+                          memberId: _filter.memberId,
+                          sizeId: _filter.sizeId,
+                          from: value == RecordSelection.undated
+                              ? null
+                              : _filter.from,
+                          through: value == RecordSelection.undated
+                              ? null
+                              : _filter.through,
+                        ),
                       ),
                     ),
                   ),
-                ActionChip(
-                  label: const Text('筛选'),
-                  avatar: const Icon(Icons.filter_list),
-                  onPressed: () => _filters(m),
+                  const SizedBox(width: 6),
+                ],
+                Expanded(
+                  child: ActionChip(
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: const EdgeInsets.symmetric(horizontal: 2),
+                    labelPadding: const EdgeInsets.symmetric(horizontal: 2),
+                    label: const Center(
+                      child: Text(
+                        '筛选',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                    avatar: const Icon(Icons.filter_list, size: 15),
+                    onPressed: () => _filters(m),
+                  ),
                 ),
-                ActionChip(
-                  key: const ValueKey('record-clear-filters'),
-                  label: const Text('清除筛选'),
-                  onPressed: _hasFilters
-                      ? () => setState(() => _filter = RecordFilter())
-                      : null,
+                const SizedBox(width: 6),
+                Expanded(
+                  child: ActionChip(
+                    key: const ValueKey('record-clear-filters'),
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: const EdgeInsets.symmetric(horizontal: 2),
+                    labelPadding: const EdgeInsets.symmetric(horizontal: 2),
+                    label: const Center(
+                      child: Text(
+                        '清除筛选',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                    onPressed: _hasFilters
+                        ? () => setState(() => _filter = RecordFilter())
+                        : null,
+                  ),
                 ),
               ],
             ),

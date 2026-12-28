@@ -4,12 +4,14 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../data/bi_query.dart';
+import '../data/event_store.dart';
 import '../data/record_query.dart';
 import '../data/record_store.dart';
 import '../data/ticket_store.dart';
 import '../domain/record_contract.dart';
 import '../domain/ticket_information.dart';
 import 'components.dart';
+import 'event_bi_panel.dart';
 import 'record_pages.dart';
 import 'record_browse.dart' show recordAppBar;
 import 'theme.dart';
@@ -23,7 +25,8 @@ import 'statistics_style.dart';
 enum _StatisticsView {
   members('成员'),
   memberExpenses('成员花费'),
-  groupExpenses('团体花费');
+  groupExpenses('团体花费'),
+  liveEvents('偶活');
 
   const _StatisticsView(this.label);
   final String label;
@@ -86,6 +89,7 @@ class _BiPageState extends State<BiPage> {
     snapshot = widget.store.read();
     subscriptions.add(RecordStore.changes.listen((_) => refresh()));
     subscriptions.add(TicketStore.changes.listen((_) => refresh()));
+    subscriptions.add(LiveEventStore.changes.listen((_) => refresh()));
   }
 
   void refresh() {
@@ -434,6 +438,7 @@ class _BiPageState extends State<BiPage> {
                       _StatisticsView.members => 'member-counts',
                       _StatisticsView.memberExpenses => 'member-expenses',
                       _StatisticsView.groupExpenses => 'group-expenses',
+                      _StatisticsView.liveEvents => 'live-events-bi',
                     }),
                     label: Text(view.label),
                     selected: statisticsView == view,
@@ -448,7 +453,17 @@ class _BiPageState extends State<BiPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (statisticsView != _StatisticsView.members)
+                    if (statisticsView == _StatisticsView.liveEvents)
+                      EventBiPanel(
+                        source: source,
+                        period: period,
+                        eventStore: LiveEventStore(
+                          widget.store.database,
+                          clock: widget.store.clock,
+                        ),
+                        groupId: group,
+                      )
+                    else if (statisticsView != _StatisticsView.members)
                       SpendingPanel(
                         key: ValueKey('bi-view-${statisticsView.name}'),
                         source: source,

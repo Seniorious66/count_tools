@@ -8,7 +8,9 @@ import '../data/identity_contract.dart';
 import '../data/record_store.dart';
 import '../data/record_query.dart';
 import '../data/entry_store.dart';
+import '../data/event_store.dart';
 import '../domain/coupon_plan.dart';
+import '../domain/live_event_contract.dart';
 import 'coupon_entry.dart';
 import '../domain/record_contract.dart';
 import '../domain/record_information.dart';
@@ -69,9 +71,39 @@ class _RecordEditPageState extends State<RecordEditPage> {
   String? _defaultSize;
   bool _sizeTouched = false;
   MemberRecency _recency = MemberRecency(const []);
+  List<LiveEvent> _nearbyEvents = const [];
+  String? _selectedEventId;
   StreamSubscription<void>? _recentSubscription;
   int _recentRequest = 0;
   bool _recentFailed = false;
+  Future<void> _loadNearbyEvents() async {
+    try {
+      final now = widget.store.clock();
+      final today = OccurredOn.shanghaiDay(now).value;
+      final yesterday = OccurredOn.shanghaiDay(
+        now.subtract(const Duration(days: 1)),
+      ).value;
+      final events = await LiveEventStore(
+        widget.store.database,
+        clock: widget.store.clock,
+      ).listEvents();
+      final matches = events
+          .where((e) => e.occurredOn == today || e.occurredOn == yesterday)
+          .toList();
+      // Sort today's events before yesterday's
+      matches.sort((a, b) => (b.occurredOn ?? '').compareTo(a.occurredOn ?? ''));
+      if (!mounted) return;
+      setState(() {
+        _nearbyEvents = matches;
+        if (_selectedEventId == null && matches.isNotEmpty) {
+          final exact = matches.where((e) => e.occurredOn == _day.text.trim());
+          if (exact.length == 1) _selectedEventId = exact.first.id;
+        }
+      });
+    } catch (_) {
+      // Optional enhancement; never block record entry.
+    }
+  }
   Future<void> _loadRecent() async {
     final request = ++_recentRequest;
     try {
@@ -132,6 +164,7 @@ class _RecordEditPageState extends State<RecordEditPage> {
     _quantity.addListener(_inputsChanged);
     _loadCoupons();
     _loadRecent();
+    _loadNearbyEvents();
     _recentSubscription = RecordStore.changes.listen((_) => _loadRecent());
     if (widget.addReceipt) _receipts.add();
   }
@@ -345,6 +378,40 @@ class _RecordEditPageState extends State<RecordEditPage> {
                       padding: EdgeInsets.only(bottom: 16),
                       child: Text('只填写已知信息，其他内容可以以后补齐。'),
                     ),
+                  if (_nearbyEvents.isNotEmpty) ...[
+                    const Text(
+                      '快捷关联偶活（今天 / 昨天）',
+                      style: TextStyle(fontSize: 12, color: ChekiColors.muted),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      key: const ValueKey('record-event-links'),
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        for (final ev in _nearbyEvents)
+                          ChoiceChip(
+                            key: ValueKey('record-link-event-${ev.id}'),
+                            visualDensity: VisualDensity.compact,
+                            label: Text(
+                              '${ev.occurredOn} · ${ev.title}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            selected:
+                                _selectedEventId == ev.id &&
+                                _day.text.trim() == ev.occurredOn,
+                            onSelected: (_) => setState(() {
+                              _selectedEventId = ev.id;
+                              if (ev.occurredOn != null) {
+                                _day.text = ev.occurredOn!;
+                              }
+                            }),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   TextField(
                     key: const ValueKey('record-day'),
                     controller: _day,

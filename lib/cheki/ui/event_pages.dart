@@ -10,6 +10,7 @@ import '../data/vision_llm_settings.dart';
 import '../domain/live_event_contract.dart';
 import '../domain/record_contract.dart';
 import '../domain/tt_parse_contract.dart';
+import '../domain/venue_lookup.dart';
 import 'components.dart';
 import 'event_settings_cards.dart';
 import 'theme.dart';
@@ -188,11 +189,15 @@ class _LiveEventListPageState extends State<LiveEventListPage> {
       );
 
       final ps = _posters ?? await (widget.posterStoreLoader ?? PosterStore.app)();
+      final customVenueRules = await VenueLookup.loadCustomRules();
+      final canonicalVenue = parsed.venue == null
+          ? null
+          : VenueLookup.resolve(parsed.venue, customRules: customVenueRules);
       final saved = await widget.store.saveEvent(
         LiveEventDraft(
           title: parsed.title,
           occurredOn: parsed.occurredOn,
-          venue: parsed.venue,
+          venue: canonicalVenue,
           openTime: parsed.openTime,
           startTime: parsed.startTime,
           parseModelLabel: parsed.primaryModelLabel,
@@ -919,12 +924,16 @@ class _LiveEventDetailPageState extends State<LiveEventDetailPage> {
             knownGroupNames: knownGroups,
           );
 
+      final customVenueRules = await VenueLookup.loadCustomRules();
+      final canonicalVenue = parsed.venue == null
+          ? ev.venue
+          : VenueLookup.resolve(parsed.venue, customRules: customVenueRules);
       // Preserve user's ticket / attendance / note while updating parsed timetable.
       await widget.store.saveEvent(
         LiveEventDraft(
           title: parsed.title,
           occurredOn: parsed.occurredOn ?? ev.occurredOn,
-          venue: parsed.venue ?? ev.venue,
+          venue: canonicalVenue,
           openTime: parsed.openTime ?? ev.openTime,
           startTime: parsed.startTime ?? ev.startTime,
           posterThumbPath: ev.posterThumbPath,
