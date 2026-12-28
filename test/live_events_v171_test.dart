@@ -222,6 +222,48 @@ void main() {
       expect(result.crosscheckDiffs.length, 1);
       expect(result.crosscheckDiffs[1]?.crosscheckName, 'YUMEHIBIKI');
     });
+
+    test('parses SSE streaming chunks while ignoring reasoning_content', () async {
+      final prevOverrides = HttpOverrides.current;
+      HttpOverrides.global = null;
+      addTearDown(() => HttpOverrides.global = prevOverrides);
+
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+      server.listen((req) async {
+        final rawBody = await utf8.decodeStream(req);
+        final payload = (jsonDecode(rawBody) as Map).cast<String, Object?>();
+        expect(payload['stream'], isTrue);
+        req.response.headers.contentType = ContentType('text', 'event-stream', charset: 'utf-8');
+        final fullJson = jsonEncode({
+          'title': '2026 偶像之夜',
+          'occurred_on': '2026-12-31',
+          'venue': '上海·新世界树剧场',
+          'slots': [
+            {'raw_name': 'Sparkle', 'live_start': '21:00', 'live_end': '21:20'},
+            {'raw_name': 'SORAYUME', 'live_start': '00:40', 'live_end': '01:05'},
+          ],
+        });
+        req.response.writeln('data: ${jsonEncode({'choices': [{'delta': {'reasoning_content': '思考过程...'}}]})}\n');
+        req.response.writeln('data: ${jsonEncode({'choices': [{'delta': {'content': fullJson.substring(0, 30)}}]})}\n');
+        req.response.writeln('data: ${jsonEncode({'choices': [{'delta': {'content': fullJson.substring(30)}}]})}\n');
+        req.response.writeln('data: [DONE]\n');
+        await req.response.close();
+      });
+
+      final profile = LlmModelProfile.qwen4MaxPreset().copyWith(
+        baseUrl: 'http://127.0.0.1:${server.port}/v1',
+        apiKey: 'k-sse',
+      );
+      final res = await VisionLlmClient().parseWithProfile(
+        profile: profile,
+        imageBytes: Uint8List.fromList([1, 2, 3]),
+      );
+      expect(res.title, '2026 偶像之夜');
+      expect(res.slots.length, 2);
+      expect(res.slots[1].liveStartMin, 24 * 60 + 40);
+      expect(res.slots[1].liveEndMin, 25 * 60 + 5);
+    });
   });
 
   group('v1.7.1 LAN-only NAS WebDAV archive & on-demand fetch', () {

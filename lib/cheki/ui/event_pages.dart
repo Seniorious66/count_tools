@@ -132,9 +132,10 @@ class _LiveEventListPageState extends State<LiveEventListPage> {
       return;
     }
 
+    final picker = widget.mediaPicker ?? PosterMediaPicker();
     PickedPosterImage? picked;
     try {
-      picked = await (widget.mediaPicker ?? PosterMediaPicker()).pickPoster();
+      picked = await picker.pickPoster();
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -146,26 +147,28 @@ class _LiveEventListPageState extends State<LiveEventListPage> {
     if (picked == null || !mounted) return;
 
     final crosscheck = cfg.crosscheckProfile;
-    final statusLabel = crosscheck != null && crosscheck.isConfigured
-        ? '正在识图（${primary.model} + 并行复核 ${crosscheck.model}）…'
-        : '正在识图（${primary.model}）…';
 
     setState(() => _parsing = true);
+    await picker.beginParseKeepAlive();
+    if (!mounted) {
+      await picker.endParseKeepAlive();
+      return;
+    }
     showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => PopScope(
+      builder: (_) => const PopScope(
         canPop: false,
         child: AlertDialog(
           content: Row(
             children: [
-              const SizedBox(
+              SizedBox(
                 width: 22,
                 height: 22,
                 child: CircularProgressIndicator(strokeWidth: 2.5),
               ),
-              const SizedBox(width: 14),
-              Expanded(child: Text(statusLabel)),
+              SizedBox(width: 14),
+              Expanded(child: Text('正在识图…')),
             ],
           ),
         ),
@@ -180,7 +183,7 @@ class _LiveEventListPageState extends State<LiveEventListPage> {
       final parsed = await client.parseWithOptionalCrosscheck(
         primary: primary,
         crosscheck: crosscheck,
-        imageBytes: picked.originalBytes,
+        imageBytes: picked.llmBytes,
         knownGroupNames: knownGroups,
       );
 
@@ -254,6 +257,8 @@ class _LiveEventListPageState extends State<LiveEventListPage> {
           context,
         ).showSnackBar(SnackBar(content: Text('识图失败：$e')));
       }
+    } finally {
+      await picker.endParseKeepAlive();
     }
   }
 
@@ -794,7 +799,13 @@ class _LiveEventDetailPageState extends State<LiveEventDetailPage> {
     );
     if (chosen == null || !mounted) return;
 
+    final picker = PosterMediaPicker();
     setState(() => _reparsing = true);
+    await picker.beginParseKeepAlive();
+    if (!mounted) {
+      await picker.endParseKeepAlive();
+      return;
+    }
     showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -809,7 +820,7 @@ class _LiveEventDetailPageState extends State<LiveEventDetailPage> {
                 child: CircularProgressIndicator(strokeWidth: 2.5),
               ),
               const SizedBox(width: 14),
-              Expanded(child: Text('正在使用 ${chosen.model} 重新识别…')),
+              const Expanded(child: Text('正在重新识别…')),
             ],
           ),
         ),
@@ -904,6 +915,8 @@ class _LiveEventDetailPageState extends State<LiveEventDetailPage> {
           context,
         ).showSnackBar(SnackBar(content: Text('重识失败：$e')));
       }
+    } finally {
+      await picker.endParseKeepAlive();
     }
   }
 

@@ -6,6 +6,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
+import android.os.Build
+import android.provider.MediaStore
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -58,18 +60,41 @@ class MainActivity: FlutterActivity() {
         }
 
         MethodChannel(engine.dartExecutor.binaryMessenger, "com.seniorious66.counttools/media").setMethodCallHandler { call, result ->
-            if (call.method != "pickPosterImage") {
-                result.notImplemented()
-            } else if (pending != null) {
-                result.error("busy", "图片选择正在进行", null)
-            } else {
-                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "image/*"
+            when (call.method) {
+                "pickPosterImage" -> {
+                    if (pending != null) {
+                        result.error("busy", "图片选择正在进行", null)
+                    } else {
+                        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+                                type = "image/*"
+                            }
+                        } else {
+                            Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI).apply {
+                                type = "image/*"
+                            }
+                        }
+                        pending = result
+                        try { startActivityForResult(intent, 663) }
+                        catch (e: Exception) { pending = null; result.error("picker", "无法打开相册", null) }
+                    }
                 }
-                pending = result
-                try { startActivityForResult(intent, 663) }
-                catch (e: Exception) { pending = null; result.error("picker", "无法打开相册", null) }
+                "beginParseKeepAlive" -> {
+                    try {
+                        PosterParseForegroundService.start(applicationContext)
+                    } catch (_: Throwable) {
+                        // Best-effort; never fail parsing if OEM restricts foreground start.
+                    }
+                    result.success(true)
+                }
+                "endParseKeepAlive" -> {
+                    try {
+                        PosterParseForegroundService.stop(applicationContext)
+                    } catch (_: Throwable) {
+                    }
+                    result.success(true)
+                }
+                else -> result.notImplemented()
             }
         }
 
@@ -176,19 +201,24 @@ class MainActivity: FlutterActivity() {
         bitmap = applyExifOrientation(bitmap, rawBytes)
 
         val hiRes = scaleBitmap(bitmap, maxEdge)
+        // Dedicated 1600px JPEG for fast Vision LLM inference (sharp tiny text, ~3-4x faster prefill).
+        val llmBmp = scaleBitmap(hiRes, 1600)
         val thumb = scaleBitmap(hiRes, 480)
 
         val hiBytes = compressJpeg(hiRes, 90)
+        val llmBytes = compressJpeg(llmBmp, 85)
         val thumbBytes = compressJpeg(thumb, 82)
         val width = hiRes.width
         val height = hiRes.height
 
-        if (thumb !== hiRes) thumb.recycle()
+        if (thumb !== hiRes && thumb !== llmBmp) thumb.recycle()
+        if (llmBmp !== hiRes) llmBmp.recycle()
         if (hiRes !== bitmap) hiRes.recycle()
         bitmap.recycle()
 
         return mapOf(
             "originalBytes" to hiBytes,
+            "llmBytes" to llmBytes,
             "thumbBytes" to thumbBytes,
             "width" to width,
             "height" to height,

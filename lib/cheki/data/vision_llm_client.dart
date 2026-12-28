@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/services.dart';
@@ -10,17 +11,20 @@ final class PickedPosterImage {
   const PickedPosterImage({
     required this.originalBytes,
     required this.thumbBytes,
+    Uint8List? llmBytes,
     required this.width,
     required this.height,
-  });
+  }) : llmBytes = llmBytes ?? originalBytes;
 
   final Uint8List originalBytes;
+  final Uint8List llmBytes;
   final Uint8List thumbBytes;
   final int width;
   final int height;
 }
 
-/// Native Android image picker & dual-resolution JPEG encoder (2560px hi-res + 480px thumb).
+/// Native Android photo picker, triple-resolution JPEG encoder (2560px archive +
+/// 1600px LLM + 480px thumb), and foreground keep-alive channel for background survival.
 class PosterMediaPicker {
   static const _channel = MethodChannel('com.seniorious66.counttools/media');
 
@@ -31,13 +35,27 @@ class PosterMediaPicker {
     if (res == null) return null;
     final original = res['originalBytes'];
     final thumb = res['thumbBytes'];
+    final llm = res['llmBytes'];
     if (original is! Uint8List || thumb is! Uint8List) return null;
     return PickedPosterImage(
       originalBytes: original,
+      llmBytes: llm is Uint8List ? llm : original,
       thumbBytes: thumb,
       width: (res['width'] as num?)?.toInt() ?? 0,
       height: (res['height'] as num?)?.toInt() ?? 0,
     );
+  }
+
+  Future<void> beginParseKeepAlive() async {
+    try {
+      await _channel.invokeMethod<void>('beginParseKeepAlive');
+    } catch (_) {}
+  }
+
+  Future<void> endParseKeepAlive() async {
+    try {
+      await _channel.invokeMethod<void>('endParseKeepAlive');
+    } catch (_) {}
   }
 }
 
@@ -131,11 +149,13 @@ class CrosscheckCacheStore {
 class VisionLlmClient {
   VisionLlmClient({
     HttpClient Function()? httpClientFactory,
-    this.requestTimeout = const Duration(seconds: 120),
+    this.requestTimeout = const Duration(seconds: 240),
+    this.chunkIdleTimeout = const Duration(seconds: 60),
   }) : _httpClientFactory = httpClientFactory ?? HttpClient.new;
 
   final HttpClient Function() _httpClientFactory;
   final Duration requestTimeout;
+  final Duration chunkIdleTimeout;
 
   static const String basePrompt = '''
 你是偶像演出（地下偶像 Live）时间表（TT 图 / 宣发海报）结构化解析助手。
@@ -197,6 +217,7 @@ $capped
 
     final body = <String, Object?>{
       'model': profile.model.trim(),
+      'stream': true,
       'temperature': 0,
       'max_tokens': profile.maxTokens,
       'messages': [
@@ -221,34 +242,31 @@ $capped
 
     final endpoint = _chatCompletionsUri(profile.baseUrl);
     final client = _httpClientFactory();
-    client.connectionTimeout = const Duration(seconds: 15);
+    client.connectionTimeout = const Duration(seconds: 20);
+    client.idleTimeout = chunkIdleTimeout;
     try {
-      final req = await client.postUrl(endpoint).timeout(requestTimeout);
+      final req = await client.postUrl(endpoint).timeout(const Duration(seconds: 30));
       req.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${profile.apiKey.trim()}');
+      req.headers.set(HttpHeaders.acceptHeader, 'text/event-stream, application/json');
       req.headers.contentType = ContentType.json;
       req.add(utf8.encode(jsonEncode(body)));
-      final resp = await req.close().timeout(requestTimeout);
-      final respText = await utf8.decodeStream(resp).timeout(requestTimeout);
+      final resp = await req.close().timeout(chunkIdleTimeout);
 
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
-        final preview = respText.length > 240
-            ? '${respText.substring(0, 240)}…'
-            : respText;
+        final errText = await utf8.decodeStream(resp).timeout(const Duration(seconds: 15));
+        final preview = errText.length > 240
+            ? '${errText.substring(0, 240)}…'
+            : errText;
         throw HttpException(
           '识图接口返回 HTTP ${resp.statusCode}: $preview',
           uri: endpoint,
         );
       }
-      final root = jsonDecode(respText);
-      if (root is! Map) throw const FormatException('接口响应格式异常');
-      final choices = root['choices'];
-      if (choices is! List || choices.isEmpty) {
-        throw const FormatException('模型未返回有效结果');
-      }
-      final first = choices.first;
-      final message = first is Map ? first['message'] : null;
-      final content = message is Map ? message['content'] : null;
-      final text = _flattenContent(content);
+
+      final ct = (resp.headers.contentType?.mimeType ?? '').toLowerCase();
+      final text = ct.contains('text/event-stream')
+          ? await _readSseContent(resp)
+          : await _readJsonOrSseFallback(resp);
       if (text.trim().isEmpty) {
         throw const FormatException('模型返回内容为空，请确认该模型支持图片输入');
       }
@@ -260,6 +278,75 @@ $capped
     } finally {
       client.close(force: true);
     }
+  }
+
+  Future<String> _readSseContent(HttpClientResponse resp) async {
+    final buf = StringBuffer();
+    final deadline = DateTime.now().add(requestTimeout);
+    final lines = resp
+        .timeout(chunkIdleTimeout)
+        .transform(utf8.decoder)
+        .transform(const LineSplitter());
+    await for (final rawLine in lines) {
+      if (DateTime.now().isAfter(deadline)) {
+        throw TimeoutException('识图总耗时超过上限');
+      }
+      final line = rawLine.trim();
+      if (!line.startsWith('data:')) continue;
+      final data = line.substring(5).trim();
+      if (data.isEmpty || data == '[DONE]') continue;
+      try {
+        final obj = jsonDecode(data);
+        if (obj is! Map) continue;
+        final choices = obj['choices'];
+        if (choices is! List || choices.isEmpty) continue;
+        final first = choices.first;
+        if (first is! Map) continue;
+        final delta = first['delta'] ?? first['message'];
+        if (delta is Map && delta['content'] != null) {
+          buf.write(_flattenContent(delta['content']));
+        }
+      } catch (_) {
+        // Ignore partial heartbeat/metadata SSE frames.
+      }
+    }
+    return buf.toString();
+  }
+
+  Future<String> _readJsonOrSseFallback(HttpClientResponse resp) async {
+    final respText = await utf8.decodeStream(resp).timeout(requestTimeout);
+    if (respText.trimLeft().startsWith('data:')) {
+      final buf = StringBuffer();
+      for (final rawLine in const LineSplitter().convert(respText)) {
+        final line = rawLine.trim();
+        if (!line.startsWith('data:')) continue;
+        final data = line.substring(5).trim();
+        if (data.isEmpty || data == '[DONE]') continue;
+        try {
+          final obj = jsonDecode(data);
+          if (obj is Map && obj['choices'] is List && (obj['choices'] as List).isNotEmpty) {
+            final first = (obj['choices'] as List).first;
+            if (first is Map) {
+              final delta = first['delta'] ?? first['message'];
+              if (delta is Map && delta['content'] != null) {
+                buf.write(_flattenContent(delta['content']));
+              }
+            }
+          }
+        } catch (_) {}
+      }
+      return buf.toString();
+    }
+    final root = jsonDecode(respText);
+    if (root is! Map) throw const FormatException('接口响应格式异常');
+    final choices = root['choices'];
+    if (choices is! List || choices.isEmpty) {
+      throw const FormatException('模型未返回有效结果');
+    }
+    final first = choices.first;
+    final message = first is Map ? first['message'] : null;
+    final content = message is Map ? message['content'] : null;
+    return _flattenContent(content);
   }
 
   /// Runs primary Vision LLM and optional no-think crosscheck model in parallel.
