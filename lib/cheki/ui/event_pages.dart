@@ -325,6 +325,8 @@ class _LiveEventListPageState extends State<LiveEventListPage> {
             .where((e) => e.ticketPurchased)
             .fold<double>(0, (sum, e) => sum + (e.ticketPriceNumber ?? 0));
         final visible = _applyFilter(all);
+        final now = widget.store.clock();
+        final sorted = sortLiveEventsForDisplay(visible, now);
 
         return RefreshIndicator(
           onRefresh: () async {
@@ -493,18 +495,53 @@ class _LiveEventListPageState extends State<LiveEventListPage> {
                     ),
                   ),
                 )
-              else
-                for (final ev in visible)
+              else ...[
+                for (final ev in sorted.upcoming)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 10),
                     child: _EventListCard(
                       event: ev,
+                      isLiveNow: ev.isLiveActiveAt(now),
                       posterFile: _posters?.resolveRelative(
                         ev.posterThumbPath ?? ev.posterOriginalPath,
                       ),
                       onTap: () => _openDetail(ev.id),
                     ),
                   ),
+                if (sorted.upcoming.isNotEmpty && sorted.finished.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4, bottom: 10),
+                    child: Row(
+                      children: [
+                        const Expanded(child: Divider(color: ChekiColors.line)),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          child: Text(
+                            '已结束 (${sorted.finished.length})',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: ChekiColors.muted,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                        const Expanded(child: Divider(color: ChekiColors.line)),
+                      ],
+                    ),
+                  ),
+                for (final ev in sorted.finished)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: _EventListCard(
+                      event: ev,
+                      isLiveNow: false,
+                      posterFile: _posters?.resolveRelative(
+                        ev.posterThumbPath ?? ev.posterOriginalPath,
+                      ),
+                      onTap: () => _openDetail(ev.id),
+                    ),
+                  ),
+              ],
             ],
           ),
         );
@@ -517,10 +554,12 @@ class _EventListCard extends StatelessWidget {
   const _EventListCard({
     required this.event,
     required this.onTap,
+    this.isLiveNow = false,
     this.posterFile,
   });
 
   final LiveEvent event;
+  final bool isLiveNow;
   final File? posterFile;
   final VoidCallback onTap;
 
@@ -610,6 +649,8 @@ class _EventListCard extends StatelessWidget {
                     spacing: 6,
                     runSpacing: 4,
                     children: [
+                      if (isLiveNow)
+                        _tag('进行中', const Color(0xFFFDE8E8), const Color(0xFFD93025)),
                       if (event.attended)
                         _tag('已入场', ChekiColors.successSurface, ChekiColors.success),
                       if (event.ticketPurchased)
@@ -714,6 +755,7 @@ class LiveEventDetailPage extends StatefulWidget {
 class _LiveEventDetailPageState extends State<LiveEventDetailPage> {
   late Future<LiveEvent?> _future;
   StreamSubscription<void>? _sub;
+  Timer? _clockTimer;
   bool _starredOnly = false;
   bool _reparsing = false;
   Map<int, CrosscheckSlotDiff> _diffs = const {};
@@ -727,6 +769,17 @@ class _LiveEventDetailPageState extends State<LiveEventDetailPage> {
     _sub = LiveEventStore.changes.listen((_) {
       if (mounted) _reload();
     });
+  }
+
+  void _syncClockTimer(bool active) {
+    if (active) {
+      _clockTimer ??= Timer.periodic(const Duration(seconds: 30), (_) {
+        if (mounted) setState(() {});
+      });
+    } else {
+      _clockTimer?.cancel();
+      _clockTimer = null;
+    }
   }
 
   Future<void> _loadDiffs() async {
@@ -749,6 +802,7 @@ class _LiveEventDetailPageState extends State<LiveEventDetailPage> {
 
   @override
   void dispose() {
+    _clockTimer?.cancel();
     _sub?.cancel();
     super.dispose();
   }
@@ -917,6 +971,169 @@ class _LiveEventDetailPageState extends State<LiveEventDetailPage> {
       }
     } finally {
       await picker.endParseKeepAlive();
+    }
+  }
+
+  Future<void> _recordTtShift(LiveEvent ev, int nowMin) async {
+    final ctrl = TextEditingController(text: '+5');
+    String? errorText;
+
+    int? parseDelta(String raw) {
+      final t = raw.trim().replaceAll('＋', '+').replaceAll('－', '-');
+      if (t.isEmpty) return null;
+      final v = int.tryParse(t);
+      if (v == null || v == 0 || v.abs() > 360) return null;
+      return v;
+    }
+
+    String buildPreview(int? delta) {
+      if (delta == null) return '请输入非零分钟数（如 +5 或 -3）';
+      final outcome = applyLiveTtShift(
+        ev.slots,
+        nowMin: nowMin,
+        deltaMin: delta,
+      );
+      final sign = delta > 0 ? '+$delta' : '$delta';
+      final parts = <String>[];
+      if (outcome.ongoingAdjusted) {
+        parts.add(delta > 0 ? '进行中团仅延后结束' : '进行中团仅提前结束');
+      }
+      if (outcome.shiftedGroupCount > 0) {
+        parts.add('后续 ${outcome.shiftedGroupCount} 团 $sign 分钟');
+      }
+      if (outcome.absorbedByInterludeName != null) {
+        parts.add(
+          delta > 0
+              ? '于「${outcome.absorbedByInterludeName}」冲抵缓冲'
+              : '至「${outcome.absorbedByInterludeName}」结束时间不变',
+        );
+      }
+      if (parts.isEmpty) return '当前时间之后无需要调整的演出时段';
+      return parts.join(' · ');
+    }
+
+    final delta = await showDialog<int>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final currentDelta = parseDelta(ctrl.text);
+          return AlertDialog(
+            title: Text('记录 TT 变化（${formatExtendedMinutes(nowMin)}）'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final preset in const [-10, -5, -3, 3, 5, 10, 15])
+                        ActionChip(
+                          visualDensity: VisualDensity.compact,
+                          label: Text(preset > 0 ? '+$preset' : '$preset'),
+                          onPressed: () {
+                            setLocal(() {
+                              ctrl.text = preset > 0 ? '+$preset' : '$preset';
+                              errorText = null;
+                            });
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    key: const ValueKey('tt-shift-input'),
+                    controller: ctrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      signed: true,
+                    ),
+                    onChanged: (_) => setLocal(() => errorText = null),
+                    decoration: InputDecoration(
+                      labelText: 'TT 偏移（分钟）',
+                      hintText: '+5 延后 / -3 提前',
+                      errorText: errorText,
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: ChekiColors.background,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      buildPreview(currentDelta),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: ChekiColors.muted,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                key: const ValueKey('tt-shift-apply'),
+                onPressed: () {
+                  final parsed = parseDelta(ctrl.text);
+                  if (parsed == null) {
+                    setLocal(() => errorText = '请输入非零整数分钟（如 +5 或 -3）');
+                    return;
+                  }
+                  Navigator.pop(ctx, parsed);
+                },
+                child: const Text('应用'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    WidgetsBinding.instance.addPostFrameCallback((_) => ctrl.dispose());
+    if (delta == null || !mounted) return;
+
+    final outcome = applyLiveTtShift(
+      ev.slots,
+      nowMin: nowMin,
+      deltaMin: delta,
+    );
+    await widget.store.saveEvent(
+      LiveEventDraft(
+        title: ev.title,
+        occurredOn: ev.occurredOn,
+        venue: ev.venue,
+        openTime: ev.openTime,
+        startTime: ev.startTime,
+        posterThumbPath: ev.posterThumbPath,
+        posterOriginalPath: ev.posterOriginalPath,
+        posterRemoteRef: ev.posterRemoteRef,
+        posterArchivedAt: ev.posterArchivedAt,
+        interested: ev.interested,
+        ticketPurchased: ev.ticketPurchased,
+        ticketPriceRaw: ev.ticketPriceRaw,
+        attended: ev.attended,
+        parseModelLabel: ev.parseModelLabel,
+        note: ev.note,
+        slots: outcome.slots,
+      ),
+      eventId: ev.id,
+      autoCreateGroups: false,
+      action: 'update',
+    );
+    if (mounted) {
+      final sign = delta > 0 ? '+$delta' : '$delta';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已应用 TT $sign 分钟调整')),
+      );
     }
   }
 
@@ -1382,6 +1599,45 @@ class _LiveEventDetailPageState extends State<LiveEventDetailPage> {
         final hasAnyPoster =
             hasPoster || (ev.posterRemoteRef != null && ev.posterRemoteRef!.isNotEmpty);
 
+        final now = widget.store.clock();
+        final isLiveActive = ev.isLiveActiveAt(now);
+        final nowMin = isLiveActive ? ev.elapsedMinutesAt(now) : null;
+        _syncClockTimer(isLiveActive);
+
+        // Compute Google Calendar-style horizontal time pointer placement.
+        int? activeSlotVisibleIdx;
+        double activeSlotFraction = 0.5;
+        int? betweenVisibleIdx;
+        String? pointerNote;
+        if (nowMin != null && visibleSlots.isNotEmpty) {
+          for (var k = 0; k < visibleSlots.length; k++) {
+            final s = visibleSlots[k].$2;
+            final ls = s.liveStartMin;
+            final le = s.liveEndMin;
+            if (ls != null && le != null && le > ls && nowMin >= ls && nowMin < le) {
+              activeSlotVisibleIdx = k;
+              activeSlotFraction = ((nowMin - ls) / (le - ls)).clamp(0.12, 0.88);
+              break;
+            }
+          }
+          if (activeSlotVisibleIdx == null) {
+            var insertAt = visibleSlots.length;
+            for (var k = 0; k < visibleSlots.length; k++) {
+              final s = visibleSlots[k].$2;
+              final refMin = s.liveStartMin ?? s.liveEndMin;
+              if (refMin != null && nowMin < refMin) {
+                insertAt = k;
+                break;
+              }
+            }
+            betweenVisibleIdx = insertAt;
+            final latestLive = ev.latestLiveMinute;
+            if (latestLive != null && nowMin >= latestLive) {
+              pointerNote = '特典会进行中';
+            }
+          }
+        }
+
         return Scaffold(
           appBar: AppBar(
             title: Text(ev.title, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -1580,30 +1836,89 @@ class _LiveEventDetailPageState extends State<LiveEventDetailPage> {
                       : Column(
                           children: [
                             for (var k = 0; k < visibleSlots.length; k++) ...[
-                              if (k > 0)
+                              if (betweenVisibleIdx == k && nowMin != null)
+                                _LiveTimePointerLine(
+                                  key: const ValueKey('event-live-time-pointer'),
+                                  timeLabel: formatExtendedMinutes(nowMin),
+                                  note: pointerNote,
+                                  onTapAdjust: () => _recordTtShift(ev, nowMin),
+                                )
+                              else if (k > 0)
                                 const Divider(
                                   height: 1,
                                   color: ChekiColors.line,
                                 ),
-                              _SlotRow(
-                                slot: visibleSlots[k].$2,
-                                showMeetLayout: ev.hasMeetSlots,
-                                hasCrosscheckDiff: _diffs.containsKey(
-                                  visibleSlots[k].$1,
-                                ),
-                                onTap: () => _editSlot(
-                                  ev,
-                                  index: visibleSlots[k].$1,
-                                ),
-                                onToggleStar: visibleSlots[k].$2.isInterlude
-                                    ? null
-                                    : () => widget.store.toggleSlotStar(
-                                        ev.id,
-                                        visibleSlots[k].$2.id,
-                                        !visibleSlots[k].$2.starred,
+                              if (activeSlotVisibleIdx == k && nowMin != null)
+                                Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    _SlotRow(
+                                      slot: visibleSlots[k].$2,
+                                      showMeetLayout: ev.hasMeetSlots,
+                                      isLiveNow: true,
+                                      hasCrosscheckDiff: _diffs.containsKey(
+                                        visibleSlots[k].$1,
                                       ),
-                              ),
+                                      onTap: () => _editSlot(
+                                        ev,
+                                        index: visibleSlots[k].$1,
+                                      ),
+                                      onToggleStar: visibleSlots[k].$2.isInterlude
+                                          ? null
+                                          : () => widget.store.toggleSlotStar(
+                                              ev.id,
+                                              visibleSlots[k].$2.id,
+                                              !visibleSlots[k].$2.starred,
+                                            ),
+                                    ),
+                                    Positioned.fill(
+                                      child: Align(
+                                        alignment: Alignment(
+                                          0,
+                                          -1.0 + 2.0 * activeSlotFraction,
+                                        ),
+                                        child: _LiveTimePointerLine(
+                                          key: const ValueKey(
+                                            'event-live-time-pointer',
+                                          ),
+                                          timeLabel: formatExtendedMinutes(
+                                            nowMin,
+                                          ),
+                                          onTapAdjust: () =>
+                                              _recordTtShift(ev, nowMin),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                )
+                              else
+                                _SlotRow(
+                                  slot: visibleSlots[k].$2,
+                                  showMeetLayout: ev.hasMeetSlots,
+                                  hasCrosscheckDiff: _diffs.containsKey(
+                                    visibleSlots[k].$1,
+                                  ),
+                                  onTap: () => _editSlot(
+                                    ev,
+                                    index: visibleSlots[k].$1,
+                                  ),
+                                  onToggleStar: visibleSlots[k].$2.isInterlude
+                                      ? null
+                                      : () => widget.store.toggleSlotStar(
+                                          ev.id,
+                                          visibleSlots[k].$2.id,
+                                          !visibleSlots[k].$2.starred,
+                                        ),
+                                ),
                             ],
+                            if (betweenVisibleIdx == visibleSlots.length &&
+                                nowMin != null)
+                              _LiveTimePointerLine(
+                                key: const ValueKey('event-live-time-pointer'),
+                                timeLabel: formatExtendedMinutes(nowMin),
+                                note: pointerNote,
+                                onTapAdjust: () => _recordTtShift(ev, nowMin),
+                              ),
                           ],
                         ),
                 ),
@@ -1747,11 +2062,135 @@ class _PosterViewerPageState extends State<_PosterViewerPage> {
   }
 }
 
+class _LiveTimePointerLine extends StatelessWidget {
+  const _LiveTimePointerLine({
+    required this.timeLabel,
+    required this.onTapAdjust,
+    this.note,
+    super.key,
+  });
+
+  final String timeLabel;
+  final VoidCallback onTapAdjust;
+  final String? note;
+
+  static const _red = Color(0xFFD93025);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 6),
+      child: Row(
+        children: [
+          IgnorePointer(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              decoration: BoxDecoration(
+                color: _red,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                timeLabel,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  height: 1.2,
+                ),
+              ),
+            ),
+          ),
+          IgnorePointer(
+            child: Container(
+              width: 6,
+              height: 6,
+              margin: const EdgeInsets.only(left: 2),
+              decoration: const BoxDecoration(
+                color: _red,
+                shape: BoxShape.circle,
+              ),
+            ),
+          ),
+          const Expanded(
+            child: IgnorePointer(
+              child: SizedBox(
+                height: 1.8,
+                child: ColoredBox(color: _red),
+              ),
+            ),
+          ),
+          if (note != null)
+            IgnorePointer(
+              child: Container(
+                margin: const EdgeInsets.only(left: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFDE8E8),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  note!,
+                  style: const TextStyle(
+                    color: _red,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          GestureDetector(
+            key: const ValueKey('event-tt-adjust-trigger'),
+            behavior: HitTestBehavior.opaque,
+            onTap: onTapAdjust,
+            child: Tooltip(
+              message: '记录 TT 变化',
+              child: SizedBox(
+                width: 30,
+                height: 24,
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: CustomPaint(
+                    size: const Size(12, 14),
+                    painter: _LeftTrianglePainter(_red),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LeftTrianglePainter extends CustomPainter {
+  const _LeftTrianglePainter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill;
+    final path = Path()
+      ..moveTo(0, size.height / 2)
+      ..lineTo(size.width, 0)
+      ..lineTo(size.width, size.height)
+      ..close();
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(_LeftTrianglePainter oldDelegate) =>
+      oldDelegate.color != color;
+}
+
 class _SlotRow extends StatelessWidget {
   const _SlotRow({
     required this.slot,
     required this.showMeetLayout,
     required this.onTap,
+    this.isLiveNow = false,
     this.hasCrosscheckDiff = false,
     this.onToggleStar,
   });
@@ -1759,6 +2198,7 @@ class _SlotRow extends StatelessWidget {
   final LiveEventSlot slot;
   final bool showMeetLayout;
   final VoidCallback onTap;
+  final bool isLiveNow;
   final bool hasCrosscheckDiff;
   final VoidCallback? onToggleStar;
 
@@ -1774,7 +2214,9 @@ class _SlotRow extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: Container(
-        color: slot.isInterlude ? ChekiColors.background : Colors.transparent,
+        color: isLiveNow
+            ? const Color(0x0DD93025)
+            : (slot.isInterlude ? ChekiColors.background : Colors.transparent),
         padding: EdgeInsets.symmetric(
           horizontal: 12,
           vertical: hasMeet ? 7 : 10,

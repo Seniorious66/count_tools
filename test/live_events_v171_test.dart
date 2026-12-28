@@ -522,4 +522,183 @@ void main() {
       expect(find.text('复核有异'), findsNothing);
     });
   });
+
+  group('v1.7.1-r2 Event sorting (04:00 cutoff), live time pointer & TT shift', () {
+    LiveEvent makeEv(String id, String date, int endMin) => LiveEvent(
+      id: id,
+      title: id,
+      occurredOn: date,
+      createdAt: '2026-12-01T00:00:00',
+      updatedAt: '2026-12-01T00:00:00',
+      revision: 1,
+      slots: [
+        LiveEventSlot(
+          id: '${id}_s1',
+          eventId: id,
+          sortOrder: 0,
+          kind: LiveEventSlotKind.group,
+          rawName: 'Sparkle',
+          liveStartMin: 14 * 60,
+          liveEndMin: endMin,
+        ),
+      ],
+    );
+
+    test('splits upcoming ASC and finished DESC at next-day 04:00 after last slot', () {
+      final pastOld = makeEv('past_old', '2026-12-06', 17 * 60);
+      final pastRecent = makeEv('past_recent', '2026-12-26', 17 * 60 + 20);
+      final today = makeEv('today', '2026-12-28', 18 * 60);
+      final nye = makeEv('nye', '2026-12-31', 28 * 60); // ends 2027-01-01 04:00
+      final jan2 = makeEv('jan2', '2027-01-02', 20 * 60);
+
+      // Daytime show 12-26 17:20 -> cutoff 12-27 04:00
+      expect(pastRecent.isFinishedAt(DateTime(2026, 12, 27, 3, 59)), isFalse);
+      expect(pastRecent.isFinishedAt(DateTime(2026, 12, 27, 4, 0)), isTrue);
+
+      // Overnight NYE show 12-31 ending 28:00 (01-01 04:00) -> cutoff 01-02 04:00
+      expect(nye.isFinishedAt(DateTime(2027, 1, 2, 3, 59)), isFalse);
+      expect(nye.isFinishedAt(DateTime(2027, 1, 2, 4, 0)), isTrue);
+
+      final sorted = sortLiveEventsForDisplay(
+        [jan2, pastOld, nye, pastRecent, today],
+        DateTime(2026, 12, 28, 10, 0),
+      );
+      expect(sorted.upcoming.map((e) => e.id).toList(), ['today', 'nye', 'jan2']);
+      expect(sorted.finished.map((e) => e.id).toList(), ['past_recent', 'past_old']);
+    });
+
+    test('applyLiveTtShift handles TT+, TT-, ongoing-end-only & interlude buffer absorption', () {
+      final slots = [
+        LiveEventSlot(
+          id: 's0',
+          eventId: 'e1',
+          sortOrder: 0,
+          kind: LiveEventSlotKind.group,
+          rawName: 'FinishedGroup',
+          liveStartMin: 16 * 60,
+          liveEndMin: 16 * 60 + 20,
+        ),
+        LiveEventSlot(
+          id: 's1',
+          eventId: 'e1',
+          sortOrder: 1,
+          kind: LiveEventSlotKind.group,
+          rawName: 'OngoingGroup',
+          liveStartMin: 16 * 60 + 20,
+          liveEndMin: 16 * 60 + 40,
+        ),
+        LiveEventSlot(
+          id: 's2',
+          eventId: 'e1',
+          sortOrder: 2,
+          kind: LiveEventSlotKind.group,
+          rawName: 'NextGroup',
+          liveStartMin: 16 * 60 + 40,
+          liveEndMin: 17 * 60,
+        ),
+        LiveEventSlot(
+          id: 's3',
+          eventId: 'e1',
+          sortOrder: 3,
+          kind: LiveEventSlotKind.interlude,
+          rawName: '入场+换气',
+          liveStartMin: 17 * 60,
+          liveEndMin: 17 * 60 + 20,
+        ),
+        LiveEventSlot(
+          id: 's4',
+          eventId: 'e1',
+          sortOrder: 4,
+          kind: LiveEventSlotKind.group,
+          rawName: 'AfterBreakGroup',
+          liveStartMin: 17 * 60 + 20,
+          liveEndMin: 17 * 60 + 40,
+        ),
+      ];
+
+      // Case 1: TT +5 at 16:30 (absorbed completely by 20-min 17:00-17:20 interlude)
+      final plus5 = applyLiveTtShift(slots, nowMin: 16 * 60 + 30, deltaMin: 5);
+      expect(plus5.slots[0].liveStartMin, 16 * 60); // finished untouched
+      expect(plus5.slots[0].liveEndMin, 16 * 60 + 20);
+      expect(plus5.slots[1].liveStartMin, 16 * 60 + 20); // ongoing start untouched
+      expect(plus5.slots[1].liveEndMin, 16 * 60 + 45); // ongoing end +5
+      expect(plus5.slots[2].liveStartMin, 16 * 60 + 45); // next +5
+      expect(plus5.slots[2].liveEndMin, 17 * 60 + 5);
+      expect(plus5.slots[3].liveStartMin, 17 * 60 + 5); // interlude compressed
+      expect(plus5.slots[3].liveEndMin, 17 * 60 + 20); // interlude end anchored!
+      expect(plus5.slots[4].liveStartMin, 17 * 60 + 20); // after-break untouched!
+      expect(plus5.slots[4].liveEndMin, 17 * 60 + 40);
+
+      // Case 2: TT +25 at 16:30 (exceeds 20-min buffer -> +5 excess carries forward!)
+      final plus25 = applyLiveTtShift(slots, nowMin: 16 * 60 + 30, deltaMin: 25);
+      expect(plus25.slots[3].liveStartMin, 17 * 60 + 25);
+      expect(plus25.slots[3].liveEndMin, 17 * 60 + 25);
+      expect(plus25.slots[4].liveStartMin, 17 * 60 + 25); // +5 excess!
+      expect(plus25.slots[4].liveEndMin, 17 * 60 + 45);
+
+      // Case 3: TT -3 at 16:30 (interlude keeps 17:20 end time, after-break untouched!)
+      final minus3 = applyLiveTtShift(slots, nowMin: 16 * 60 + 30, deltaMin: -3);
+      expect(minus3.slots[0].liveEndMin, 16 * 60 + 20); // finished untouched
+      expect(minus3.slots[1].liveStartMin, 16 * 60 + 20); // ongoing start untouched
+      expect(minus3.slots[1].liveEndMin, 16 * 60 + 37); // ongoing end -3
+      expect(minus3.slots[2].liveStartMin, 16 * 60 + 37); // next -3
+      expect(minus3.slots[2].liveEndMin, 16 * 60 + 57);
+      expect(minus3.slots[3].liveStartMin, 16 * 60 + 57); // interlude starts earlier
+      expect(minus3.slots[3].liveEndMin, 17 * 60 + 20); // interlude end UNCHANGED!
+      expect(minus3.slots[4].liveStartMin, 17 * 60 + 20); // after-break UNCHANGED!
+    });
+
+    testWidgets('renders Google Calendar time pointer & clickable triangle applies TT +5', (
+      tester,
+    ) async {
+      final fixedNow = DateTime(2026, 12, 28, 16, 30);
+      final store = LiveEventStore(
+        () => DatabaseHelper().database,
+        clock: () => fixedNow,
+      );
+      final ev = await store.saveEvent(
+        const LiveEventDraft(
+          title: '实时指针场次',
+          occurredOn: '2026-12-28',
+          slots: [
+            LiveEventSlotDraft(
+              rawName: 'OngoingBand',
+              liveStartMin: 16 * 60 + 20,
+              liveEndMin: 16 * 60 + 40,
+            ),
+            LiveEventSlotDraft(
+              rawName: 'NextBand',
+              liveStartMin: 16 * 60 + 40,
+              liveEndMin: 17 * 60,
+            ),
+          ],
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: LiveEventDetailPage(store: store, eventId: ev.id),
+        ),
+      );
+      await settleIo(tester);
+
+      expect(find.byKey(const ValueKey('event-live-time-pointer')), findsOneWidget);
+      expect(find.text('16:30'), findsOneWidget);
+      expect(find.byKey(const ValueKey('event-tt-adjust-trigger')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('event-tt-adjust-trigger')));
+      await settleIo(
+        tester,
+        until: () => find.byKey(const ValueKey('tt-shift-apply')).evaluate().isNotEmpty,
+      );
+      await tester.tap(find.byKey(const ValueKey('tt-shift-apply'))); // default +5
+      await settleIo(
+        tester,
+        until: () => find.text('16:20–16:45').evaluate().isNotEmpty,
+      );
+
+      expect(find.text('16:20–16:45'), findsOneWidget);
+      expect(find.text('16:45–17:05'), findsOneWidget);
+    });
+  });
 }

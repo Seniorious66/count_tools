@@ -260,6 +260,106 @@ final class LiveEvent {
   double? get ticketPriceNumber =>
       ticketPriceRaw == null ? null : double.tryParse(ticketPriceRaw!);
 
+  DateTime? get startDayLocal {
+    if (occurredOn == null) return null;
+    final parts = occurredOn!.split('-');
+    if (parts.length != 3) return null;
+    final y = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    final d = int.tryParse(parts[2]);
+    if (y == null || m == null || d == null) return null;
+    return DateTime(y, m, d);
+  }
+
+  /// Earliest minute offset from `startDayLocal 00:00` (considering OPEN, START, and slots).
+  int? get earliestMinute {
+    int? best;
+    void take(int? v) {
+      if (v == null) return;
+      if (best == null || v < best!) best = v;
+    }
+
+    take(parseExtendedMinutes(openTime));
+    take(parseExtendedMinutes(startTime));
+    for (final s in slots) {
+      take(s.liveStartMin);
+      take(s.liveEndMin);
+      take(s.meetStartMin);
+      take(s.meetEndMin);
+    }
+    return best;
+  }
+
+  /// Latest minute offset from `startDayLocal 00:00` across all slots (or START/OPEN fallback).
+  int? get latestMinute {
+    int? best;
+    void take(int? v) {
+      if (v == null) return;
+      if (best == null || v > best!) best = v;
+    }
+
+    for (final s in slots) {
+      take(s.liveEndMin);
+      take(s.meetEndMin);
+      take(s.liveStartMin);
+      take(s.meetStartMin);
+    }
+    if (best == null) {
+      take(parseExtendedMinutes(startTime));
+      take(parseExtendedMinutes(openTime));
+    }
+    return best;
+  }
+
+  /// Latest Live-only minute (excluding Meet).
+  int? get latestLiveMinute {
+    int? best;
+    for (final s in slots) {
+      final v = s.liveEndMin ?? s.liveStartMin;
+      if (v != null && (best == null || v > best)) best = v;
+    }
+    return best;
+  }
+
+  /// Exact cutoff timestamp when this event transitions from 未结束 -> 已结束:
+  /// 04:00 AM of the calendar day AFTER the last group finishes.
+  DateTime? get finishedCutoffAt {
+    final day = startDayLocal;
+    if (day == null) return null;
+    final endMin = latestMinute ?? (23 * 60 + 59);
+    final lastEnd = day.add(Duration(minutes: endMin));
+    return DateTime(lastEnd.year, lastEnd.month, lastEnd.day + 1, 4, 0);
+  }
+
+  bool isFinishedAt(DateTime now) {
+    final cutoff = finishedCutoffAt;
+    if (cutoff == null) return false;
+    return !now.isBefore(cutoff);
+  }
+
+  /// Elapsed minutes from `occurredOn 00:00` (e.g. 25*60+30 = 1530 at next-day 01:30).
+  int? elapsedMinutesAt(DateTime now) {
+    final day = startDayLocal;
+    if (day == null) return null;
+    return now.difference(day).inMinutes;
+  }
+
+  /// True while real time is inside this event's active live/meet window.
+  bool isLiveActiveAt(DateTime now) {
+    final elapsed = elapsedMinutesAt(now);
+    final startMin = earliestMinute;
+    final endMin = latestMinute;
+    if (elapsed == null || startMin == null || endMin == null) return false;
+    return elapsed >= startMin && elapsed <= endMin;
+  }
+
+  /// Comparable start timestamp for sorting (falls back to far-future if undated).
+  DateTime get sortStartKey {
+    final day = startDayLocal;
+    if (day == null) return DateTime(9999, 12, 31);
+    return day.add(Duration(minutes: earliestMinute ?? 0));
+  }
+
   Map<String, Object?> toRow() => {
     'id': id,
     'title': title,
@@ -497,3 +597,162 @@ CatalogEntity? matchExistingGroup(
 
   return null;
 }
+
+/// Splits and sorts live events:
+/// - `upcoming` (not yet past next-day 04:00 after last slot): chronological ASC
+/// - `finished` (past next-day 04:00 after last slot): reverse chronological DESC
+({List<LiveEvent> upcoming, List<LiveEvent> finished}) sortLiveEventsForDisplay(
+  List<LiveEvent> events,
+  DateTime now,
+) {
+  final upcoming = <LiveEvent>[];
+  final finished = <LiveEvent>[];
+  for (final ev in events) {
+    if (ev.isFinishedAt(now)) {
+      finished.add(ev);
+    } else {
+      upcoming.add(ev);
+    }
+  }
+  upcoming.sort((a, b) {
+    final c = a.sortStartKey.compareTo(b.sortStartKey);
+    if (c != 0) return c;
+    return a.id.compareTo(b.id);
+  });
+  finished.sort((a, b) {
+    final c = b.sortStartKey.compareTo(a.sortStartKey);
+    if (c != 0) return c;
+    return b.id.compareTo(a.id);
+  });
+  return (upcoming: upcoming, finished: finished);
+}
+
+final class TtShiftOutcome {
+  const TtShiftOutcome({
+    required this.slots,
+    required this.ongoingAdjusted,
+    required this.shiftedGroupCount,
+    this.absorbedByInterludeName,
+  });
+
+  final List<LiveEventSlotDraft> slots;
+  final bool ongoingAdjusted;
+  final int shiftedGroupCount;
+  final String? absorbedByInterludeName;
+}
+
+/// Applies a real-time TT shift (`deltaMin`, e.g. +5 or -3) at `nowMin`:
+/// - Already finished slots (`liveEndMin <= nowMin`): untouched.
+/// - Ongoing slot (`liveStartMin <= nowMin < liveEndMin`): ONLY `liveEndMin` shifts.
+/// - Subsequent normal group slots: both `liveStartMin` & `liveEndMin` shift by remaining delta.
+/// - Subsequent interlude/换气 slots (`isInterlude`):
+///   * If `remaining > 0` (TT+): absorbs delay into the interlude's duration buffer
+///     (`liveStartMin += remaining`, `liveEndMin` stays anchored if `remaining <= buffer`,
+///     otherwise shifts by excess `remaining - buffer`).
+///   * If `remaining < 0` (TT-): `liveStartMin += remaining`, `liveEndMin` stays anchored
+///     at the interlude's original end time and `remaining` resets to `0`.
+TtShiftOutcome applyLiveTtShift(
+  List<LiveEventSlot> slots, {
+  required int nowMin,
+  required int deltaMin,
+}) {
+  final out = <LiveEventSlotDraft>[];
+  var remaining = deltaMin;
+  var ongoingAdjusted = false;
+  var shiftedGroups = 0;
+  String? absorbedBy;
+
+  for (final s in slots) {
+    final ls = s.liveStartMin;
+    final le = s.liveEndMin;
+
+    // 1. No live times or already finished -> keep untouched.
+    if (remaining == 0 ||
+        (ls == null && le == null) ||
+        (le != null && le <= nowMin) ||
+        (le == null && ls != null && ls < nowMin)) {
+      out.add(_slotToDraft(s));
+      continue;
+    }
+
+    // 2. Currently ongoing slot (started <= now < end): ONLY change liveEndMin.
+    if (ls != null && le != null && ls <= nowMin && nowMin < le) {
+      ongoingAdjusted = true;
+      var newEnd = le + remaining;
+      if (newEnd < ls + 1) newEnd = ls + 1;
+      if (s.isInterlude) {
+        if (remaining > 0) {
+          // Ongoing interlude absorbs TT+ up to its remaining buffer? No, if user records TT+5
+          // during an interlude, shift end by +5 and carry forward unless capped.
+          out.add(_slotToDraft(s, liveEndMin: newEnd));
+        } else {
+          // Ongoing interlude with TT-: keep interlude end time unchanged & reset shift.
+          out.add(_slotToDraft(s));
+          absorbedBy ??= s.rawName;
+          remaining = 0;
+        }
+      } else {
+        out.add(_slotToDraft(s, liveEndMin: newEnd));
+      }
+      continue;
+    }
+
+    // 3. Future / upcoming slot (starts >= nowMin).
+    if (s.isInterlude && ls != null && le != null) {
+      final buffer = math.max(0, le - ls);
+      if (remaining > 0) {
+        final newStart = ls + remaining;
+        if (remaining <= buffer) {
+          // Fully absorbed by the interlude buffer!
+          out.add(_slotToDraft(s, liveStartMin: newStart, liveEndMin: le));
+          absorbedBy ??= s.rawName;
+          remaining = 0;
+        } else {
+          // Partially absorbed: consume entire buffer, carry excess forward.
+          final excess = remaining - buffer;
+          out.add(
+            _slotToDraft(s, liveStartMin: newStart, liveEndMin: le + excess),
+          );
+          absorbedBy ??= s.rawName;
+          remaining = excess;
+        }
+      } else {
+        // TT- hits interlude: start shifts earlier, end stays anchored at scheduled end!
+        final newStart = math.max(0, ls + remaining);
+        out.add(_slotToDraft(s, liveStartMin: newStart, liveEndMin: le));
+        absorbedBy ??= s.rawName;
+        remaining = 0;
+      }
+      continue;
+    }
+
+    // Normal performing group slot: shift both start and end by remaining delta.
+    final newLs = ls == null ? null : math.max(0, ls + remaining);
+    final newLe = le == null ? null : math.max(newLs ?? 0, le + remaining);
+    shiftedGroups++;
+    out.add(_slotToDraft(s, liveStartMin: newLs, liveEndMin: newLe));
+  }
+
+  return TtShiftOutcome(
+    slots: out,
+    ongoingAdjusted: ongoingAdjusted,
+    shiftedGroupCount: shiftedGroups,
+    absorbedByInterludeName: absorbedBy,
+  );
+}
+
+LiveEventSlotDraft _slotToDraft(
+  LiveEventSlot s, {
+  int? liveStartMin,
+  int? liveEndMin,
+}) => LiveEventSlotDraft(
+  id: s.id,
+  rawName: s.rawName,
+  kind: s.kind,
+  groupId: s.groupId,
+  liveStartMin: liveStartMin ?? s.liveStartMin,
+  liveEndMin: liveEndMin ?? s.liveEndMin,
+  meetStartMin: s.meetStartMin,
+  meetEndMin: s.meetEndMin,
+  starred: s.starred,
+);
