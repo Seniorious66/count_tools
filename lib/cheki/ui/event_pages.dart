@@ -1766,152 +1766,120 @@ class _SlotRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final liveRange = formatExtendedRange(slot.liveStartMin, slot.liveEndMin);
     final meetRange = formatExtendedRange(slot.meetStartMin, slot.meetEndMin);
-    final timeColor = slot.isOver24h
+    final liveColor = slot.isOver24h
         ? ChekiColors.pinkInk
         : ChekiColors.blueInk;
+    final hasMeet = meetRange.isNotEmpty;
 
     return InkWell(
       onTap: onTap,
       child: Container(
         color: slot.isInterlude ? ChekiColors.background : Colors.transparent,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        child: showMeetLayout
-            ? Row(
-                children: [
-                  if (onToggleStar != null)
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(
-                        minWidth: 32,
-                        minHeight: 32,
-                      ),
-                      onPressed: onToggleStar,
-                      icon: Icon(
-                        slot.starred ? Icons.star : Icons.star_border,
-                        size: 20,
-                        color: slot.starred
-                            ? Colors.amber.shade600
-                            : ChekiColors.inputBorder,
-                      ),
-                    )
-                  else
-                    const SizedBox(width: 32),
-                  Expanded(
-                    child: Column(
+        padding: EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: hasMeet ? 7 : 10,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            SizedBox(
+              width: 96,
+              child: hasMeet
+                  ? Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                slot.rawName,
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: slot.isInterlude
-                                      ? FontWeight.w400
-                                      : FontWeight.w600,
-                                  color: slot.isInterlude
-                                      ? ChekiColors.muted
-                                      : ChekiColors.ink,
-                                ),
-                              ),
-                            ),
-                            if (hasCrosscheckDiff)
-                              _slotChip(
-                                '复核有异',
-                                ChekiColors.warningSurface,
-                                ChekiColors.warning,
-                              ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 4,
-                          children: [
-                            if (liveRange.isNotEmpty)
-                              _slotChip(
-                                'Live $liveRange',
-                                ChekiColors.blue,
-                                timeColor,
-                              ),
-                            if (meetRange.isNotEmpty)
-                              _slotChip(
-                                'Meet $meetRange',
-                                ChekiColors.pink,
-                                ChekiColors.pinkInk,
-                              ),
-                          ],
+                        if (liveRange.isNotEmpty)
+                          _compactTimePill(
+                            liveRange,
+                            ChekiColors.blue,
+                            liveColor,
+                          ),
+                        if (liveRange.isNotEmpty) const SizedBox(height: 3),
+                        _compactTimePill(
+                          meetRange,
+                          ChekiColors.pink,
+                          ChekiColors.pinkInk,
                         ),
                       ],
-                    ),
-                  ),
-                ],
-              )
-            : Row(
-                children: [
-                  SizedBox(
-                    width: 90,
-                    child: Text(
+                    )
+                  : Text(
                       liveRange,
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w500,
-                        color: timeColor,
+                        color: liveColor,
                       ),
                     ),
-                  ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Row(
+                children: [
                   Expanded(
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            slot.rawName,
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: slot.isInterlude
-                                  ? FontWeight.w400
-                                  : FontWeight.w600,
-                              color: slot.isInterlude
-                                  ? ChekiColors.muted
-                                  : ChekiColors.ink,
-                            ),
-                          ),
-                        ),
-                        if (hasCrosscheckDiff) ...[
-                          const SizedBox(width: 6),
-                          _slotChip(
-                            '复核有异',
-                            ChekiColors.warningSurface,
-                            ChekiColors.warning,
-                          ),
-                        ],
-                      ],
+                    child: Text(
+                      slot.rawName,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: slot.isInterlude
+                            ? FontWeight.w400
+                            : FontWeight.w600,
+                        color: slot.isInterlude
+                            ? ChekiColors.muted
+                            : ChekiColors.ink,
+                      ),
                     ),
                   ),
-                  if (onToggleStar != null)
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(
-                        minWidth: 32,
-                        minHeight: 32,
-                      ),
-                      onPressed: onToggleStar,
-                      icon: Icon(
-                        slot.starred ? Icons.star : Icons.star_border,
-                        size: 20,
-                        color: slot.starred
-                            ? Colors.amber.shade600
-                            : ChekiColors.inputBorder,
-                      ),
+                  if (hasCrosscheckDiff) ...[
+                    const SizedBox(width: 6),
+                    _slotChip(
+                      '复核有异',
+                      ChekiColors.warningSurface,
+                      ChekiColors.warning,
                     ),
+                  ],
                 ],
               ),
+            ),
+            if (onToggleStar != null)
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(
+                  minWidth: 32,
+                  minHeight: 32,
+                ),
+                onPressed: onToggleStar,
+                icon: Icon(
+                  slot.starred ? Icons.star : Icons.star_border,
+                  size: 20,
+                  color: slot.starred
+                      ? Colors.amber.shade600
+                      : ChekiColors.inputBorder,
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
+
+  Widget _compactTimePill(String text, Color bg, Color fg) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+    decoration: BoxDecoration(
+      color: bg,
+      borderRadius: BorderRadius.circular(5),
+    ),
+    child: Text(
+      text,
+      style: TextStyle(
+        fontSize: 11.5,
+        height: 1.2,
+        fontWeight: FontWeight.w500,
+        color: fg,
+      ),
+    ),
+  );
 
   Widget _slotChip(String text, Color bg, Color fg) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
