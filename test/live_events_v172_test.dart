@@ -25,16 +25,31 @@ void main() {
   });
 
   group('v1.7.2 City-aware VenueLookup', () {
-    test('merges same-city New World Tree variants and ignores street city noise', () {
+    test('merges same-city New World Tree variants without swallowing other 12F halls', () {
       const variants = [
         '新世界树剧场',
         '上海·新世界树剧场',
         'Neo YGG 新世界树剧场',
         '黄浦区南京西路2-68号新世界城12楼6号馆新世界树剧场',
+        '黄浦区南京西路2-68号新世界城12F6号馆',
       ];
       for (final v in variants) {
         expect(VenueLookup.resolve(v), '上海·新世界树剧场', reason: 'variant=$v');
       }
+      // Shared 12F floor address alone or other halls on 12F MUST NOT merge into 新世界树剧场!
+      expect(
+        VenueLookup.resolve('黄浦区南京西路2-68号新世界城12F'),
+        isNot('上海·新世界树剧场'),
+      );
+      expect(
+        VenueLookup.resolve('黄浦区南京西路2-68号新世界城12F 2号馆'),
+        isNot('上海·新世界树剧场'),
+      );
+      // Distinct halls at Bandai Namco & Yuyintang stay separate!
+      expect(VenueLookup.resolve('万代南梦宫 梦想剧场'), '上海·万代南梦宫 梦想剧场');
+      expect(VenueLookup.resolve('万代南梦宫 未来剧场'), '上海·万代南梦宫 未来剧场');
+      expect(VenueLookup.resolve('育音堂音乐公园'), '上海·育音堂音乐公园');
+      expect(VenueLookup.resolve('育音堂'), '上海·育音堂');
       // 南京西路 must NOT trigger 南京!
       expect(
         VenueLookup.extractCity('黄浦区南京西路2-68号新世界城12楼'),
@@ -75,18 +90,21 @@ void main() {
         VenueLookup.resolve('上海猫'),
         isNot(VenueLookup.resolve('广州猫')),
       );
-      // Unspecified city multi-city chain stays separate rather than merging blindly.
-      expect(VenueLookup.resolve('MAO Livehouse'), 'MAO Livehouse（未标城市）');
+      // Unspecified city multi-city chain leaves city blank (no parentheses) and stays separate.
+      expect(VenueLookup.resolve('MAO Livehouse'), 'MAO Livehouse');
       expect(VenueLookup.resolve('北京猫'), '北京·MAO Livehouse');
       expect(VenueLookup.resolve('杭州猫'), '杭州·MAO Livehouse');
     });
 
-    test('buildCanonicalMap clusters same-city unlisted venues without cross-city leaks', () {
+    test('buildCanonicalMap clusters same-city unlisted venues without cross-city or multi-hall leaks', () {
       final map = VenueLookup.buildCanonicalMap([
         '星梦剧院',
         '上海星梦剧院',
         '上海某某空间',
         '广州某某空间',
+        '黄浦区南京西路2-68号新世界城12F',
+        '黄浦区南京西路2-68号新世界城12F 2号馆',
+        '黄浦区南京西路2-68号新世界城12F 3号馆',
         '上海猫',
         'MAO LIVEHOUSE SHANGHAI',
         '广州猫',
@@ -95,6 +113,14 @@ void main() {
       expect(map['星梦剧院'], map['上海星梦剧院']);
       expect(map['上海星梦剧院'], contains('上海'));
       expect(map['上海某某空间'], isNot(map['广州某某空间']));
+      expect(
+        map['黄浦区南京西路2-68号新世界城12F 2号馆'],
+        isNot(map['黄浦区南京西路2-68号新世界城12F 3号馆']),
+      );
+      expect(
+        map['黄浦区南京西路2-68号新世界城12F'],
+        isNot(map['黄浦区南京西路2-68号新世界城12F 2号馆']),
+      );
       expect(map['上海猫'], '上海·MAO Livehouse');
       expect(map['MAO LIVEHOUSE SHANGHAI'], '上海·MAO Livehouse');
       expect(map['广州猫'], '广州·MAO Livehouse');

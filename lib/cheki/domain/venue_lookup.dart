@@ -36,11 +36,14 @@ final class VenueRule {
 /// Key guarantees:
 /// 1. Same single-city venue with varying prefixes/addresses merges cleanly
 ///    (e.g. `新世界树剧场`, `上海·新世界树剧场`, `Neo YGG 新世界树剧场`,
-///    `黄浦区南京西路2-68号新世界城12F` -> `上海·新世界树剧场`).
+///    `黄浦区南京西路2-68号新世界城12楼6号馆新世界树剧场` -> `上海·新世界树剧场`),
+///    while a shared multi-hall building/floor address alone (e.g. `新世界城12F`
+///    without a specific hall/venue name) NEVER swallows other halls on the same floor.
 /// 2. Multi-city chains (`MAO Livehouse` / `猫`, `VAS` / `瓦肆`, `Modern Sky Lab`,
 ///    `疆进酒`, `VOX`, etc.) NEVER merge across different cities
 ///    (e.g. `上海猫` / `MAO LIVEHOUSE SHANGHAI` -> `上海·MAO Livehouse` stays
-///    strictly distinct from `广州猫` / `MAO LIVEHOUSE GUANGZHOU` -> `广州·MAO Livehouse`).
+///    strictly distinct from `广州猫` / `MAO LIVEHOUSE GUANGZHOU` -> `广州·MAO Livehouse`,
+///    and city-less `MAO Livehouse` leaves the city prefix blank as `MAO Livehouse`).
 /// 3. Street names containing other city names (e.g. `重庆南路`, `南京西路`, `北京西路`)
 ///    do NOT mis-trigger wrong cities.
 class VenueLookup {
@@ -107,9 +110,9 @@ class VenueLookup {
         '世界树剧场',
         'neoygg',
         'ygg剧场',
-        '新世界城12',
-        '南京西路268',
-        '南京西路2-68',
+        '新世界城12楼6号馆',
+        '新世界城12f6号馆',
+        '新世界城12层6号馆',
       ],
     ),
     VenueRule(
@@ -167,14 +170,29 @@ class VenueLookup {
       aliases: ['上海vas', '上海瓦肆', '万航渡后路19', 'vaslivehouse', 'vasshanghai'],
     ),
     VenueRule(
+      canonicalName: '上海·育音堂音乐公园',
+      city: '上海',
+      aliases: ['育音堂音乐公园', '愚园路1398'],
+    ),
+    VenueRule(
       canonicalName: '上海·育音堂',
       city: '上海',
-      aliases: ['育音堂', '育音堂音乐公园', '凯旋路851', '愚园路1398'],
+      aliases: ['育音堂', '凯旋路851'],
+    ),
+    VenueRule(
+      canonicalName: '上海·万代南梦宫 梦想剧场',
+      city: '上海',
+      aliases: ['梦想剧场'],
+    ),
+    VenueRule(
+      canonicalName: '上海·万代南梦宫 未来剧场',
+      city: '上海',
+      aliases: ['未来剧场'],
     ),
     VenueRule(
       canonicalName: '上海·万代南梦宫上海文化中心',
       city: '上海',
-      aliases: ['万代南梦宫', 'bandainamco', '宜昌路179', '未来剧场', '梦想剧场'],
+      aliases: ['万代南梦宫', 'bandainamco'],
     ),
     VenueRule(
       canonicalName: '上海·星临天下',
@@ -308,11 +326,11 @@ class VenueLookup {
       }
     }
 
-    // 3. Multi-city chain handling: strictly separate by city!
+    // 3. Multi-city chain handling: strictly separate by city (leave city blank if unspecified).
     final chain = detectMultiCityChain(trimmed);
     if (chain != null) {
       if (city != null) return '$city·$chain';
-      return '$chain（未标城市）';
+      return chain;
     }
 
     return trimmed;
@@ -343,8 +361,9 @@ class VenueLookup {
     List<VenueRule> customRules = const [],
   }) {
     final result = <String, String>{};
-    // Track unlisted cluster representatives: (city, coreKey, displayLabel)
-    final clusters = <({String? city, String coreKey, String label})>[];
+    // Track unlisted cluster representatives: (city, hallKey, coreKey, displayLabel)
+    final clusters =
+        <({String? city, String? hallKey, String coreKey, String label})>[];
 
     for (final raw in rawVenues) {
       if (raw == null || raw.trim().isEmpty) continue;
@@ -360,8 +379,9 @@ class VenueLookup {
         continue;
       }
 
-      // Dynamic city-guarded fuzzy matching for unlisted venues.
+      // Dynamic city-guarded & hall-guarded fuzzy matching for unlisted venues.
       final city = extractCity(trimmed);
+      final hallKey = _extractHallKey(trimmed);
       final coreKey = _stripCityAndNoise(trimmed, city);
       String? matchedLabel;
 
@@ -369,6 +389,9 @@ class VenueLookup {
         final c = clusters[i];
         // NEVER merge across two different cities!
         if (city != null && c.city != null && city != c.city) continue;
+        // NEVER merge distinct halls/rooms in the same building/floor
+        // (e.g. 新世界城12F vs 新世界城12F 2号馆 vs 新世界城12F 3号馆)!
+        if (hallKey != c.hallKey) continue;
         if (coreKey.length >= 2 &&
             c.coreKey.length >= 2 &&
             (coreKey == c.coreKey ||
@@ -379,7 +402,12 @@ class VenueLookup {
           // Prefer the version that includes city info as the cluster label.
           if (c.city == null && city != null) {
             final upgraded = '$city·${c.label}';
-            clusters[i] = (city: city, coreKey: c.coreKey, label: upgraded);
+            clusters[i] = (
+              city: city,
+              hallKey: c.hallKey,
+              coreKey: c.coreKey,
+              label: upgraded,
+            );
             // Upgrade earlier mappings to this cluster too.
             for (final entry in result.entries.toList()) {
               if (entry.value == c.label) result[entry.key] = upgraded;
@@ -395,11 +423,26 @@ class VenueLookup {
       if (matchedLabel != null) {
         result[trimmed] = matchedLabel;
       } else {
-        clusters.add((city: city, coreKey: coreKey, label: trimmed));
+        clusters.add((
+          city: city,
+          hallKey: hallKey,
+          coreKey: coreKey,
+          label: trimmed,
+        ));
         result[trimmed] = trimmed;
       }
     }
     return result;
+  }
+
+  static final RegExp _hallPattern = RegExp(
+    r'(\d+\s*号(?:馆|厅|剧场|空间)|[a-z0-9]+\s*(?:号)?厅|hall\s*[a-z0-9]+|stage\s*[a-z0-9]+)',
+    caseSensitive: false,
+  );
+
+  static String? _extractHallKey(String raw) {
+    final m = _hallPattern.firstMatch(raw);
+    return m == null ? null : _norm(m.group(0)!);
   }
 
   static String _stripCityAndNoise(String raw, String? city) {
