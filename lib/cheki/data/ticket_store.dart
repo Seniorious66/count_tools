@@ -91,6 +91,7 @@ class TicketModel {
     this.sizes,
     this.day, {
     this.memberGroups = const {},
+    this.includeLaterLots = false,
   }) {
     validateLedger(objects);
   }
@@ -98,6 +99,7 @@ class TicketModel {
   final Map<String, String> groups, members, sizes;
   final Map<String, String?> memberGroups;
   final String day;
+  final bool includeLaterLots;
   List<TicketObject> get definitions =>
       objects.where((e) => e.kind == 'definition').toList();
   int get reminderDays {
@@ -123,7 +125,7 @@ class TicketModel {
   ].join(' · ');
   // One immutable reader snapshot: do not replay the ledger per definition.
   late final Map<String, int> remaining = Map.unmodifiable(
-    remainingLots(objects, day),
+    remainingLots(objects, includeLaterLots ? '9999-12-31' : day),
   );
   List<TicketPool> pools(String id) {
     final result = <String?, int>{};
@@ -133,7 +135,7 @@ class TicketModel {
           e.posted &&
           (e.information.quantity ?? 0) > 0 &&
           e.information.text('definition_id') == id &&
-          e.information.day!.compareTo(day) <= 0,
+          (includeLaterLots || e.information.day!.compareTo(day) <= 0),
     )) {
       final q = rest[e.id] ?? 0;
       if (q > 0) {
@@ -174,7 +176,9 @@ class TicketModel {
 }
 
 /// Balances are derived from source entries and immutable allocation references.
-/// Replay checks every business date; an early outgoing cannot borrow future lots.
+/// Two-pass replay registers all posted incoming lots before deducting outgoing
+/// allocations so overnight/backfilled Cheki records can consume later-dated
+/// purchases while still preserving strict FIFO ordering and zero over-spending.
 Map<String, int> remainingLots(List<TicketObject> objects, String day) {
   final result = <String, int>{};
   final ordered = objects.where((e) => e.posted).toList()
@@ -184,35 +188,41 @@ Map<String, int> remainingLots(List<TicketObject> objects, String day) {
     });
   final incoming = <String, TicketObject>{};
   for (final e in ordered) {
-    if (e.information.day!.compareTo(day) > 0) continue;
     final q = e.information.quantity!;
     if (q > 0) {
       result[e.id] = q;
       incoming[e.id] = e;
-    } else {
-      var sum = 0;
-      for (final a in e.allocations) {
-        final id = a['source_id'];
-        final n = a['quantity'];
-        final source = incoming[id];
-        if (id is! String ||
-            n is! int ||
-            n <= 0 ||
-            source == null ||
-            source.information.text('definition_id') !=
-                e.information.text('definition_id') ||
-            source.information.text('pool') != e.information.text('pool') ||
-            source.information.expiry != e.information.expiry ||
-            (result[id] ?? 0) < n ||
-            a['cost'] != source.unitCost?.times(n).exact) {
-          throw const FormatException('库存或成本分配不一致');
-        }
-        result[id] = result[id]! - n;
-        sum += n;
-      }
-      if (sum != -q) throw const FormatException('库存转出数量不一致');
     }
   }
+  for (final e in ordered) {
+    if (e.information.day!.compareTo(day) > 0) continue;
+    final q = e.information.quantity!;
+    if (q >= 0) continue;
+    var sum = 0;
+    for (final a in e.allocations) {
+      final id = a['source_id'];
+      final n = a['quantity'];
+      final source = incoming[id];
+      if (id is! String ||
+          n is! int ||
+          n <= 0 ||
+          source == null ||
+          source.information.text('definition_id') !=
+              e.information.text('definition_id') ||
+          source.information.text('pool') != e.information.text('pool') ||
+          source.information.expiry != e.information.expiry ||
+          (result[id] ?? 0) < n ||
+          a['cost'] != source.unitCost?.times(n).exact) {
+        throw const FormatException('库存或成本分配不一致');
+      }
+      result[id] = result[id]! - n;
+      sum += n;
+    }
+    if (sum != -q) throw const FormatException('库存转出数量不一致');
+  }
+  result.removeWhere(
+    (id, _) => incoming[id]!.information.day!.compareTo(day) > 0,
+  );
   return result;
 }
 
@@ -390,7 +400,10 @@ class TicketStore {
   static final _changes = StreamController<void>.broadcast(sync: true);
   static Stream<void> get changes => _changes.stream;
   static void invalidateReads() => _changes.add(null);
-  Future<TicketModel> readModel({String? day}) async {
+  Future<TicketModel> readModel({
+    String? day,
+    bool includeLaterLots = false,
+  }) async {
     final db = await database();
     return db.transaction((tx) async {
       Future<Map<String, String>> names(String table) async => {
@@ -407,6 +420,7 @@ class TicketStore {
           for (final r in await tx.query('cheki_members'))
             r['id'] as String: r['group_id'] as String?,
         },
+        includeLaterLots: includeLaterLots,
       );
     });
   }
@@ -445,6 +459,7 @@ class TicketStore {
     TicketObject? original,
     bool posted = false,
     bool allowExpired = false,
+    bool allowLaterLots = false,
   }) async {
     if (operationId.trim().isEmpty) throw const FormatException('操作标识缺失');
     final request = jsonEncode({
@@ -630,7 +645,7 @@ class TicketStore {
           throw const FormatException('此券已过期，请明确确认使用过期库存');
         }
         final others = all.where((e) => e.id != original?.id).toList();
-        final rest = remainingLots(others, day);
+        final rest = remainingLots(others, allowLaterLots ? '9999-12-31' : day);
         final sources =
             others
                 .where(
@@ -641,7 +656,7 @@ class TicketStore {
                           information.text('definition_id') &&
                       e.information.text('pool') == information.text('pool') &&
                       e.information.expiry == information.expiry &&
-                      e.information.day!.compareTo(day) <= 0,
+                      (allowLaterLots || e.information.day!.compareTo(day) <= 0),
                 )
                 .toList()
               ..sort((a, b) {
@@ -661,7 +676,11 @@ class TicketStore {
           }
           left -= n;
         }
-        if (left != 0) throw const FormatException('该日期库存不足，不能借用未来购入库存');
+        if (left != 0) {
+          throw FormatException(
+            allowLaterLots ? '库存不足，请核对余券数量' : '该日期库存不足，不能借用未来购入库存',
+          );
+        }
         row['allocations_json'] = jsonEncode(allocations);
       }
       if (posted && (information.quantity ?? 0) > 0) {

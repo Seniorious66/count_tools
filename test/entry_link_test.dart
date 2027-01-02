@@ -342,15 +342,20 @@ void main() {
       final state = (await entries.state(r.id))!;
       final child = m.objects.singleWhere((e) => e.id == state.children.single);
       expect(child.allocations.single['cost'], null);
-      await buy(note, 1, day: '2026-10-14');
-      await expectLater(
-        entries.save(
-          info(),
-          plan: plan([line(a, note, 1)]),
-          operationId: 'borrow-future',
-        ),
-        throwsFormatException,
+      await buy(note, 1, day: '2026-10-14', price: '50');
+      // Backfill / overnight: a Cheki dated 2026-10-13 can consume an available
+      // lot purchased on 2026-10-14 while keeping FIFO & exact cost intact.
+      final backfilled = await entries.save(
+        info(),
+        plan: plan([line(a, note, 1)]),
+        operationId: 'borrow-future',
       );
+      final backfilledState = (await entries.state(backfilled.id))!;
+      final backfilledChild = (await tickets.readModel()).objects.singleWhere(
+        (e) => e.id == backfilledState.children.single,
+      );
+      expect(backfilledChild.allocations.single['cost'], '50');
+      expect((await entries.availability(day: '2026-10-13')).pools(note), isEmpty);
       await valid();
     },
   );
@@ -570,13 +575,29 @@ void main() {
       expect(frozen.every((e) => e['preserved'] == true), true);
       final oldRows = await db.query(TicketSchema.objects),
           oldState = (await entries.state(first.id))!.raw;
+      // Moving the record earlier (2026-10-11) still consumes in strict FIFO
+      // order (2 from 10-10 @30 + 1 from 10-12 @20) without falsely rejecting.
       final earlier = first.information.patch({'occurred_on': '2026-10-11'});
+      final earlierPreview = await entries.preview(
+        earlier,
+        p,
+        recordId: first.id,
+      );
+      expect(earlierPreview.map((e) => e['cost']), ['60', '20']);
+      // Exceeding total available inventory (5 > 4) still fails & preserves old allocations.
+      final tooMany = first.information.patch({'quantity': 5});
+      final tooManyPlan = plan([line(a, base, 5)]);
       await expectLater(
-        entries.preview(earlier, p, recordId: first.id),
+        entries.preview(tooMany, tooManyPlan, recordId: first.id),
         throwsA(anyOf(isA<CatalogException>(), isA<FormatException>())),
       );
       await expectLater(
-        entries.save(earlier, plan: p, original: first, operationId: 'earlier'),
+        entries.save(
+          tooMany,
+          plan: tooManyPlan,
+          original: first,
+          operationId: 'shortage',
+        ),
         throwsA(anyOf(isA<CatalogException>(), isA<FormatException>())),
       );
       expect(await db.query(TicketSchema.objects), oldRows);

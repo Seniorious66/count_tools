@@ -326,15 +326,14 @@ void main() {
   );
 
   test(
-    'zero expired future and unknown-group definitions cannot become inventory defaults',
+    'zero expired and unknown-group definitions cannot become defaults while later-dated stock is available for backfill',
     () async {
       await definition(stock: 0);
       await definition(expiry: '2026-10-13');
-      await definition(day: '2026-10-15');
       final c = controller();
       await c.load(info());
       expect(c.lines.single['definition_id'], isNull);
-      final known = await definition(stock: 1);
+      final known = await definition(stock: 1, day: '2026-10-15');
       await c.load(info(q: 2));
       expect(c.lines.single['definition_id'], known);
       expect(CouponPlan.pools(c.lines.single).single['quantity'], 1);

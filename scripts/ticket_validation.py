@@ -104,16 +104,18 @@ def verify_tickets(db):
     balance={};incoming={}
     inherited={r['ticket_id']: None if r['unit_cost'] is None else Fraction(r['unit_cost']) for r in table_rows(db,'cheki_transfer_lots',('ticket_id','unit_cost'))} if db.execute('PRAGMA user_version').fetchone()[0]>=8 else {}
     units={r['id']:inherited.get(r['id'],cost(parsed[r['id']][0])) for r in rows}
-    for r in sorted((r for r in rows if r['posted']),key=lambda r:(parsed[r['id']][0]['occurred_on'],r['seq'])):
+    for r in rows:
+        if r['posted']:
+            v,a=parsed[r['id']];q=v['quantity']
+            if q>0:balance[r['id']]=q;incoming[r['id']]=v
+    for r in sorted((r for r in rows if r['posted'] and parsed[r['id']][0]['quantity']<0),key=lambda r:(parsed[r['id']][0]['occurred_on'],r['seq'])):
         v,a=parsed[r['id']];q=v['quantity']
-        if q>0:balance[r['id']]=q;incoming[r['id']]=v
-        else:
-            total=0
-            for x in a:
-                n=x.get('quantity');s=incoming.get(x.get('source_id'))
-                if type(n) is not int or n<=0 or s is None or any(s.get(k)!=v.get(k) for k in ('definition_id','pool','expires_on')) or balance[x['source_id']]<n or x.get('cost')!=(None if units[x['source_id']] is None else str(units[x['source_id']]*n)):raise ValueError('Ticket inventory/cost allocation inconsistent')
-                balance[x['source_id']]-=n;total+=n
-            if total!=-q:raise ValueError('Ticket outgoing quantity inconsistent')
+        total=0
+        for x in a:
+            n=x.get('quantity');s=incoming.get(x.get('source_id'))
+            if type(n) is not int or n<=0 or s is None or any(s.get(k)!=v.get(k) for k in ('definition_id','pool','expires_on')) or balance[x['source_id']]<n or x.get('cost')!=(None if units[x['source_id']] is None else str(units[x['source_id']]*n)):raise ValueError('Ticket inventory/cost allocation inconsistent')
+            balance[x['source_id']]-=n;total+=n
+        if total!=-q:raise ValueError('Ticket outgoing quantity inconsistent')
     operation={r['id']:r for r in ops};seen=set();latest={}
     for t in ('cheki_catalog_operations','cheki_identity_operations','cheki_record_operations'):
         if any(r[0] in operation for r in db.execute(f'SELECT id FROM {t}')):raise ValueError('Ticket operation collision')

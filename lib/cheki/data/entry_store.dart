@@ -361,7 +361,10 @@ class EntryStore {
   }
 
   Future<TicketModel> availability({String? recordId, String? day}) async {
-    final model = await TicketStore(database, clock: clock).readModel(day: day);
+    final model = await TicketStore(
+      database,
+      clock: clock,
+    ).readModel(day: day, includeLaterLots: true);
     final linked = recordId == null ? null : await state(recordId);
     if (linked == null) return model;
     final adjusted = model.objects
@@ -381,6 +384,7 @@ class EntryStore {
       model.members,
       model.sizes,
       model.day,
+      includeLaterLots: true,
     );
   }
 
@@ -446,7 +450,7 @@ class EntryStore {
                 : e,
           )
           .toList();
-      final balance = remainingLots(objects, info.occurredOn!.value),
+      final balance = remainingLots(objects, '9999-12-31'),
           out = <Map<String, Object?>>[];
       for (final line in plan.lines) {
         for (final pool in CouponPlan.pools(line)) {
@@ -466,9 +470,7 @@ class EntryStore {
                         e.information.text('definition_id') ==
                             line['definition_id'] &&
                         e.information.text('pool') == pool['pool'] &&
-                        e.information.expiry == pool['expires_on'] &&
-                        e.information.day!.compareTo(info.occurredOn!.value) <=
-                            0,
+                        e.information.expiry == pool['expires_on'],
                   )
                   .toList()
                 ..sort((a, b) {
@@ -490,7 +492,7 @@ class EntryStore {
             balance[source.id] = (balance[source.id] ?? 0) - n;
             left -= n;
           }
-          if (left > 0) throw const CatalogException('该发生日期共享库存不足，请返回核对');
+          if (left > 0) throw const CatalogException('共享库存不足，请返回核对');
         }
       }
       return out;
@@ -705,6 +707,7 @@ class EntryStore {
               operationId: '$operationId:ticket:${index++}',
               posted: true,
               allowExpired: p['allow_expired'] == true,
+              allowLaterLots: true,
             );
             await tx.insert(EntrySchema.bindings, {
               'ticket_id': child.id,
